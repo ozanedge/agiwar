@@ -2,6 +2,7 @@
 // Each match is a Room with its own GameState, tick loop, and per-player field generals.
 // Matchmaking pairs two humans into a PvP room; a solo player gets a bot opponent.
 import { WebSocketServer, WebSocket } from "ws";
+import { inviteServer } from "./invite.js";
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
@@ -212,8 +213,9 @@ function tickRoom(room: Room) {
   }
 }
 
-const wss = new WebSocketServer({ port: PORT });
+const wss = process.env.INVITE_HOST === "on" ? inviteServer(PORT) : new WebSocketServer({ port: PORT });
 wss.on("connection", (ws, req) => {
+  ws.on("error", () => ws.terminate());
   // ?solo → straight into a bot match, never paired with a waiting human (dev/testing clients)
   const solo = new URL(req.url ?? "/", "http://localhost").searchParams.has("solo");
   if (solo) createRoom([ws], true);

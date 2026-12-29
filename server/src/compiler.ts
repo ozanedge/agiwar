@@ -47,6 +47,11 @@ export interface CompileResult {
 }
 
 export async function compilePolicy(prompt: string, trainable: UnitType[] = TRAINABLE): Promise<CompileResult> {
+  const offline = (): CompileResult => {
+    const latest = latestOrder(prompt) || prompt;
+    return { spec: stubCompile(latest), mix: stubMix(latest) ?? stubMix(prompt), source: "stub" };
+  };
+  if (process.env.INVITE_HOST === "on") return offline();
   const roster = trainable.map((u) => `${u} (${UNIT_STATS[u].label}: ${UNIT_STATS[u].blurb})`).join(", ");
   try {
     const body = {
@@ -65,7 +70,6 @@ export async function compilePolicy(prompt: string, trainable: UnitType[] = TRAI
   } catch (err) {
     // Network/credentials/parse failure -> deterministic fallback, never breaks play.
     console.warn(`[compiler] Bedrock unavailable, using stub: ${(err as Error).message}`);
-    const latest = latestOrder(prompt) || prompt; // weight the most recent order in the fallback too
-    return { spec: stubCompile(latest), mix: stubMix(latest) ?? stubMix(prompt), source: "stub" };
+    return offline();
   }
 }

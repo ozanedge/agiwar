@@ -304,7 +304,14 @@ function connect() {
     else if (msg.type === "doctrineOffer") { showDoctrinePicker(msg.current, msg.faction); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
-  ws.onclose = () => setTimeout(connect, 1000);
+  ws.onclose = () => setTimeout(async () => {
+    // A sleeping invite host can wake up with a new session. Return to the password form.
+    if (WS_URL.startsWith("/ws")) {
+      const session = await fetch("/session").catch(() => null);
+      if (session?.status === 401) return location.reload();
+    }
+    connect();
+  }, 2000);
 }
 // ---- SANDSTORM overlay: a drifting sand veil + countdown while the board-clearing storm scours the field ----
 let sandstormEl: HTMLDivElement | null = null;

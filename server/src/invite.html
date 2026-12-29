@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGIWAR · Join a match</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100svh; display:grid; place-items:center; font:16px system-ui; color:#dceff1;
+    background:radial-gradient(ellipse at top,#103238,transparent 75%),#03080e }
+  main { width:min(420px,92vw); padding:32px; background:#08131d; border:1px solid #204148; border-radius:16px }
+  h1 { font:800 36px monospace; color:#00ffd1; letter-spacing:.14em; margin:0 0 28px }
+  label, small { display:block; font:14px monospace; color:#a0c1ca }
+  input, button { font:inherit; width:100%; padding:14px; margin-top:10px; border:1px solid #37535c; border-radius:6px; background:#03080e; color:inherit }
+  button { cursor:pointer; font-weight:650; background:#112932 }
+  button:first-of-type { background:#00ffd1; color:#031113 }
+  button:hover { filter:brightness(1.15) }
+  p { color:#ff968c } small { margin-top:20px; line-height:1.5 }
+</style>
+<main>
+  <h1>AGIWAR</h1>
+  <form method="post" action="/">
+    <label for="password">Invite password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+    <p role="alert"><!--error--></p>
+    <button name="mode" value="solo">Play against a bot</button>
+    <button name="mode" value="online">Find another player</button>
+  </form>
+  <small>Matchmaking pairs the next two players. After 60 seconds, a bot joins instead.</small>
+</main>
+</html>
