@@ -4,8 +4,8 @@ A low-APM, browser-based real-time strategy game. You don't micro units — you 
 the AI generals that train them**. Each general's natural-language doctrine is *compiled*
 (by an LLM) into a behavior spec that autonomous units execute in real time.
 
-Lives at **skynetops.ai/agiwar**. Separate repo + infrastructure from the flight-tracking
-demo, same AWS account (`<AWS_ACCOUNT_ID>`, us-west-2) and GitHub org (`ozan-skynetops`).
+For private matches with friends, [deploy the invite-only service on Render](deploy/render.md).
+The service uses a shared password for the web client and WebSocket game server.
 
 ## Concept
 
@@ -22,7 +22,7 @@ demo, same AWS account (`<AWS_ACCOUNT_ID>`, us-west-2) and GitHub org (`ozan-sky
 ```
 skynetops.ai/agiwar  ──(Vercel rewrite)──►  apps/web  (Pixi client)
                                                 │ wss://
-rt.agiwar.skynetops.ai  ──(LB)──►  server  (Node, stateful, fixed-tick sim)  ──►  Bedrock (Sonnet 4.6)
+rt.agiwar.skynetops.ai  ──(LB)──►  server  (Node, stateful, fixed-tick sim)  ──►  OpenAI Responses API
 ```
 
 - `shared/` — protocol + `BehaviorSpec` + clamp/validate + doctrine presets + stub compiler
@@ -34,16 +34,16 @@ rt.agiwar.skynetops.ai  ──(LB)──►  server  (Node, stateful, fixed-tick
 ## Run locally
 
 ```bash
-npm install
-# terminal 1 — game server (uses AWS profile 'skynetops' for Bedrock; falls back to a
-# deterministic keyword compiler if AWS is unreachable, so it always runs)
-AWS_PROFILE=skynetops npm run dev:server
+npm ci
+# terminal 1 — optionally set OPENAI_API_KEY in this shell before starting
+npm run dev:server
 # terminal 2 — web client
 npm run dev:web   # http://localhost:5173
 ```
 
-Open the client, edit a general's doctrine, click **Retrain**, and watch that camp's units
-change behavior. Two different prompts → two visibly different armies. That's the hook.
+For an instant bot match, open the client with `/?solo`. Pick a faction and doctrine, then
+use **Relay order** to command the staff. Without an API key, the game uses keyword-based
+doctrines and budgets. Keep the key on the server. API billing is separate from ChatGPT.
 
 ## Status
 
@@ -52,7 +52,7 @@ Built + verified:
   compiled doctrine on a 3-min cooldown; 1 field general → live, **event-gated** overrides).
 - **Two-player matchmaking**: two humans pair into a PvP room; a solo player falls back to a bot.
 - **Fog of war**: you only see enemy units/base within vision of your own units — so recon pays off.
-- Sonnet 4.6 camp compiler + Haiku 4.5 field general (real Bedrock), with an offline stub fallback.
+- OpenAI camp compiler, field general and investment advisor with offline play.
 - Native-doctrine badges + time-boxed override/revert; low-egress split protocol; win condition.
 
 Next: replays (cheap given the deterministic command stream), ranked/lobbies, richer unit types,

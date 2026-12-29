@@ -12,7 +12,7 @@ test("invite-only host serves the build and pairs two authenticated players", { 
   const origin = "http://localhost:" + port;
   const sockets = "ws://localhost:" + port + "/ws";
   const child = spawn(process.execPath, ["--import", "tsx", "server/src/index.ts"], {
-    env: { ...process.env, PORT: String(port), INVITE_HOST: "on", GAME_PASSWORD: password, FIELD_GENERAL: "off", ADVISOR: "off" },
+    env: { ...process.env, PORT: String(port), INVITE_HOST: "on", GAME_PASSWORD: password, OPENAI_API_KEY: "" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => child.kill());

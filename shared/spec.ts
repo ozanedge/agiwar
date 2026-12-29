@@ -1,5 +1,5 @@
 // Validation/clamping for BehaviorSpec + doctrine presets + the deterministic
-// keyword-stub compiler used as a fallback when Bedrock is unreachable.
+// keyword-stub compiler used as a fallback when OpenAI is unreachable.
 import type { BehaviorSpec, DoctrineId } from "./types.js";
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -41,7 +41,7 @@ export const PRESET_PROMPTS: Record<DoctrineId, string> = {
     "Send engineers out to find resources and outposts across the map and claim them for our side. Avoid combat — secure territory, not kills.",
 };
 
-/** Deterministic keyword fallback compiler. Used when Bedrock is unreachable so the
+/** Deterministic keyword fallback compiler. Used when OpenAI is unreachable so the
  *  game is always playable offline. Maps style words -> dials. */
 export function stubCompile(prompt: string): BehaviorSpec {
   const p = prompt.toLowerCase();
@@ -63,7 +63,7 @@ export function stubCompile(prompt: string): BehaviorSpec {
   return clampSpec(spec);
 }
 
-/** Keyword fallback for the unit MIX (what types a camp trains), used when Bedrock is down.
+/** Keyword fallback for the unit MIX (what types a camp trains), used when OpenAI is down.
  *  Returns weights over the trainable types; the dominant keyword wins, default = gunners. */
 export function stubMix(prompt: string): Record<string, number> {
   const p = prompt.toLowerCase();
@@ -76,7 +76,7 @@ export function stubMix(prompt: string): Record<string, number> {
   return Object.keys(mix).length ? mix : { gunner: 100 };
 }
 
-/** Deterministic fallback ADVISOR (used when Bedrock is down): maps the player's MOST RECENT order
+/** Deterministic fallback ADVISOR (used when OpenAI is down): maps the player's MOST RECENT order
  *  to a budget split + per-camp unit mix, so an executive order still visibly moves the economy
  *  offline. Reads only the latest order line so it overrides the standing doctrine. */
 export function stubAdvise(prompt: string, base?: { attack: number; intel: number; defense: number; builder: number; turret: number }): {

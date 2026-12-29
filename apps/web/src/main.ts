@@ -2607,7 +2607,8 @@ function syncCommanders() {
   if (fa) {
     if (latestActiveOrder) {
       fa.className = "fgactive on";
-      fa.innerHTML = `<span class="fgtag">⚡ ${latestActiveOrder}</span><button class="fgx" title="Cancel tactic — revert to doctrine">✕</button>`;
+      fa.innerHTML = `<span class="fgtag"></span><button class="fgx" title="Cancel tactic — revert to doctrine">✕</button>`;
+      fa.querySelector(".fgtag")!.textContent = "⚡ " + latestActiveOrder;
       (fa.querySelector(".fgx") as HTMLButtonElement).onclick = () => sendCmd({ type: "cancelFieldOrder" });
     } else { fa.className = "fgactive"; fa.innerHTML = `<span class="fgnone">no active tactic</span>`; }
   }

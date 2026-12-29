@@ -5,7 +5,7 @@
 | Role | Count | Cadence | Output | LLM |
 |---|---|---|---|---|
 | Camp generals | 3 | On edit, **3-min cooldown** | Compiled `BehaviorSpec` → native doctrine for all troops in that camp | Rare (compile-on-edit) |
-| Field general | 1 | **Event-gated, 30 s floor** | Time-boxed override orders | Haiku 4.5, only on material change |
+| Field general | 1 | **Event-gated, 30 s floor** | Time-boxed override orders | OpenAI, only on material change |
 | Tactical sim | — | Every tick (server) | Actual movement & targeting | None (deterministic) |
 
 ## Two-layer control
@@ -44,24 +44,22 @@ The LLM can only emit fields in `BehaviorSpec`, and every field is **clamped ser
 (`shared/spec.ts#clampSpec`). "Make my units invincible" is not expressible, so prompt injection
 cannot break balance — it can only move legal dials.
 
-## Cost engineering (the field general is the whole bill)
+## AI calls and cost control
 
-Infra is a flat ~$185/mo (the dedicated EKS cluster). The variable cost is dominated by the
-field general — a per-player LLM loop. A naive "every 15s, Sonnet, 24/7" implementation is
-~$8k/mo at 10 concurrent players. The same gameplay, built correctly, is a few hundred. So:
+The server uses the OpenAI Responses API when `OPENAI_API_KEY` is present. The default
+`OPENAI_MODEL` is `gpt-4.1-mini`. There are no calls on the per-tick simulation path.
 
-- **Event-gated, not a metronome** (`server/src/fieldgeneral.ts`). The field general only calls
-  the LLM when the battlefield *materially changes* (coarse signature over unit count, enemy
-  contacts, base hp, army hp). A stalemate or idle field costs **$0**. This is the biggest lever
-  and also makes the general feel reactive rather than clock-driven.
-- **30s minimum interval** floor between calls, even when things are changing.
-- **Haiku 4.5** for the field general (~3× cheaper than Sonnet; doctrine-level orders don't need
-  Sonnet). Camp compiles stay on **Sonnet 4.6** (rare, cooldown-throttled, quality matters there).
-- **Bedrock prompt caching** on the static system prompt (future-proofing — only saves once the
-  cached prefix exceeds Bedrock's minimum size, so today's savings come from gating + Haiku).
-- Camp compiles throttled by the 3-min cooldown (worst case ~1/min across 3 camps).
+- Battlefield and economic summaries trigger decisions on material changes. The default
+  intervals are 30 seconds and 20 seconds. Explicit orders reset those gates.
+- A broadcast can recompile four camps immediately and trigger both staff roles. A sliding
+  window limits all rooms together to `OPENAI_MAX_RPM` requests per minute (default 20).
+- Each request has a 10-second timeout and an output token limit. Missing credentials,
+  errors and exhausted requests fall back to keyword doctrines and budgets. The field
+  general skips its override if the model is unavailable.
+- Use `FIELD_GENERAL=off` and `ADVISOR=off` to disable automatic decisions.
 
-Tunables (env): `FIELD_GENERAL=off`, `FG_MIN_INTERVAL_MS`, `FG_MODEL_ID`.
+See [Render hosting](../deploy/render.md) for the invite-only deployment. The infrastructure
+below describes the separate AWS deployment option.
 
 ## Egress
 

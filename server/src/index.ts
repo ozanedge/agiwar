@@ -2,6 +2,7 @@
 // Each match is a Room with its own GameState, tick loop, and per-player field generals.
 // Matchmaking pairs two humans into a PvP room; a solo player gets a bot opponent.
 import { WebSocketServer, WebSocket } from "ws";
+import { hasKey, model } from "./openai.js";
 import { inviteServer } from "./invite.js";
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
@@ -86,7 +87,7 @@ const sendOwnCamps = (ws: WebSocket, g: GameState, player: number) =>
 const appendMemory = (cur: string, msg: string): string => {
   const add = msg.trim();
   if (!add) return cur;
-  return (cur + "\n• " + add).split("\n").map((s) => s.trim()).filter(Boolean).slice(-14).join("\n");
+  return (cur + "\n• " + add).split("\n").map((s) => s.trim()).filter(Boolean).slice(-14).join("\n").slice(-4000);
 };
 
 // (re)compile one camp general from its full memory → native doctrine spec + unit mix. Cooldown-gated
@@ -497,6 +498,5 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
 
 console.log(
   `agiwar server on :${PORT} · sim ${TICK_HZ}Hz · net ${NET_HZ}Hz · cooldown ${COOLDOWN_MS / 1000}s · bot-wait ${BOT_WAIT_MS / 1000}s · ` +
-    `compiler ${process.env.BEDROCK_MODEL_ID ?? "us.anthropic.claude-sonnet-4-6"} · ` +
-    `field-general ${process.env.FIELD_GENERAL === "off" ? "OFF" : "event-gated/" + (process.env.FG_MODEL_ID ?? "haiku-4-5")}`
+    `AI ${hasKey() ? model : "offline"}`
 );

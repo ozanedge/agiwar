@@ -24,22 +24,3 @@ module "eks" {
     }
   }
 }
-
-# The realtime server calls Bedrock from inside the cluster — grant the node role access.
-# (For least privilege, move this to an IRSA role bound to the server's ServiceAccount.)
-resource "aws_iam_role_policy" "bedrock_invoke" {
-  name = "agiwar-bedrock-invoke"
-  role = module.eks.eks_managed_node_groups["game"].iam_role_name
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = ["bedrock:InvokeModel"]
-      # Cross-region inference profile + the underlying foundation models it routes to.
-      Resource = [
-        "arn:aws:bedrock:*:${data.aws_caller_identity.current.account_id}:inference-profile/us.anthropic.claude-sonnet-4-6",
-        "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6*"
-      ]
-    }]
-  })
-}

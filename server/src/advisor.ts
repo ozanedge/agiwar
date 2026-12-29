@@ -1,7 +1,4 @@
-// The Investment Advisor: a prompt-driven economic agent. Like the field general, it's
-// event-gated + Haiku-backed, so it's cheap. It reads the player's economic doctrine and
-// the current economy, then sets the budget allocation and buys investments.
-import { BedrockRuntimeClient, InvokeModelCommand } from "@aws-sdk/client-bedrock-runtime";
+import { askJSON, hasKey } from "./openai.js";
 import { INVESTMENTS, UNIT_STATS, UnitType, trainableFor } from "../../shared/units.js";
 import { stubAdvise } from "../../shared/spec.js";
 import { budgetFor } from "../../shared/doctrine.js";
@@ -14,12 +11,7 @@ import { latestOrder } from "./compiler.js";
 
 const ENABLED = (process.env.ADVISOR ?? "on") !== "off";
 const MIN_INTERVAL_MS = Number(process.env.ADVISOR_MIN_INTERVAL_MS ?? 20_000);
-const REGION = process.env.AWS_REGION ?? "us-west-2";
-const MODEL_ID = process.env.ADVISOR_MODEL_ID ?? "us.anthropic.claude-haiku-4-5-20251001-v1:0";
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
-
-let client: BedrockRuntimeClient | null = null;
-const bedrock = () => (client ??= new BedrockRuntimeClient({ region: REGION }));
 
 const SYSTEM = `You are the INVESTMENT ADVISOR for one side in a real-time strategy game. You run the war \
 economy AND set the army's production. Faithfully follow the player's doctrine. Respond with ONLY JSON:
@@ -69,18 +61,11 @@ interface Allocation { attack: number; intel: number; defense: number; builder: 
 
 async function decide(summaryText: string, doctrine: string, armyDoctrine: string, trainable: UnitType[]): Promise<Allocation> {
   try {
-    const body = {
-      anthropic_version: "bedrock-2023-05-31",
-      max_tokens: 200,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: `Army doctrine for this match: "${armyDoctrine}" — its opening budget stance is ${JSON.stringify(docBudget(armyDoctrine))}; honor it unless the player's orders say otherwise.\n\nEconomic doctrine (chronological):\n"""${doctrine}"""\n\nThe player's MOST RECENT directive — weight it heavily; it overrides earlier notes on conflict:\n"${latestOrder(doctrine)}"\n\nEconomic report:\n${summaryText}\n\nYour allocation (JSON only):` }],
-    };
-    const res = await bedrock().send(
-      new InvokeModelCommand({ modelId: MODEL_ID, contentType: "application/json", accept: "application/json", body: JSON.stringify(body) })
-    );
-    const decoded = JSON.parse(new TextDecoder().decode(res.body));
-    const t: string = decoded?.content?.[0]?.text ?? "";
-    const raw = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+    const input = `Army doctrine for this match: "${armyDoctrine}" — its opening budget stance is ${JSON.stringify(docBudget(armyDoctrine))}; honor it unless the player's orders say otherwise.\n\nEconomic doctrine (chronological):\n"""${doctrine}"""\n\nThe player's MOST RECENT directive — weight it heavily; it overrides earlier notes on conflict:\n"${latestOrder(doctrine)}"\n\nEconomic report:\n${summaryText}\n\nYour allocation (JSON only):`;
+    const raw = await askJSON(SYSTEM, input, 450);
+    if (!["attack", "intel", "defense", "builder", "turret"].every(k => Number.isFinite(raw[k]))) {
+      throw Error("Incomplete budget");
+    }
     // PER-CAMP unit mix: each budget is its own camp that can train any unit type independently
     const CAMP_OF: Record<string, string> = { attack: "aggressive", intel: "recon", defense: "defensive", builder: "builder" };
     const mixes: Record<string, Record<string, number>> = {};
@@ -89,7 +74,7 @@ async function decide(summaryText: string, doctrine: string, armyDoctrine: strin
         const mm = (raw.mix as any)[key];
         if (!mm || typeof mm !== "object") continue;
         const m: Record<string, number> = {}; let tot = 0;
-        for (const u of trainable) { const w = Math.max(0, Math.round(Number(mm[u]) || 0)); if (w > 0) { m[u] = w; tot += w; } }
+        for (const u of trainable) { const w = Math.max(0, Math.min(100, Math.round(Number(mm[u]) || 0))); if (w > 0) { m[u] = w; tot += w; } }
         if (tot > 0) mixes[CAMP_OF[key]] = m;
       }
     }
@@ -98,10 +83,8 @@ async function decide(summaryText: string, doctrine: string, armyDoctrine: strin
       builder: clampPct(raw.builder), turret: clampPct(raw.turret), mixes,
       reason: typeof raw.reason === "string" ? raw.reason.slice(0, 60) : "",
     };
-  } catch (err) {
-    // Bedrock down (e.g. no AWS creds) → deterministic offline advisor so orders still move the economy.
-    // Defaults to the army doctrine's profile, so doctrine choice drives the economy even with no LLM.
-    console.warn(`[advisor] Bedrock unavailable, using stub: ${(err as Error).message}`);
+  } catch {
+    if (hasKey()) console.warn("[advisor] OpenAI unavailable, using keyword budget");
     // only keyword-match a REAL player order; with just the default prompt, follow the doctrine base
     // (the default prompt's own words like "attack"/"defense" must not masquerade as a player directive).
     const order = doctrine.trim() === DEFAULT_ADVISOR_PROMPT.trim() ? "" : latestOrder(doctrine);

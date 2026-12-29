@@ -1,16 +1,4 @@
-// The field general: a periodic, EVENT-GATED strategic commander.
-//
-// Cost discipline lives here. A naive "call an LLM every 15s per player, forever"
-// loop is the single most expensive thing this game could do (~$8k/mo at 10 concurrent
-// 24/7 on Sonnet). So this implementation:
-//   1. uses Haiku 4.5 (≈3x cheaper than Sonnet) — doctrine-level commands don't need Sonnet
-//   2. enforces a 30s minimum interval between calls (a floor, not a metronome)
-//   3. is EVENT-GATED: it only calls the LLM when the battlefield has materially changed
-//      since the last decision (losses, new enemy contacts, base damage). A stalemate or
-//      idle field costs $0.
-//   4. caches the static system prompt (Bedrock prompt caching)
-// Net effect: from ~$8k/mo down to a few hundred for the same gameplay.
-import { BedrockRuntimeClient, InvokeModelCommand } from "@aws-sdk/client-bedrock-runtime";
+import { askJSON, hasKey } from "./openai.js";
 import type { DoctrineId, FieldGeneralDecision } from "../../shared/types.js";
 import { visionOf } from "../../shared/units.js";
 import { latestOrder } from "./compiler.js";
@@ -18,12 +6,7 @@ import type { GameState } from "./sim.js";
 
 const ENABLED = (process.env.FIELD_GENERAL ?? "on") !== "off";
 const MIN_INTERVAL_MS = Number(process.env.FG_MIN_INTERVAL_MS ?? 30_000); // 30s floor
-const REGION = process.env.AWS_REGION ?? "us-west-2";
-const MODEL_ID = process.env.FG_MODEL_ID ?? "us.anthropic.claude-haiku-4-5-20251001-v1:0";
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
-
-let client: BedrockRuntimeClient | null = null;
-const bedrock = () => (client ??= new BedrockRuntimeClient({ region: REGION }));
 
 const SYSTEM = `You are the FIELD GENERAL in a real-time strategy game, commanding one player's army.
 Your three camps train troops with their own doctrines; you can issue a short, time-boxed override
@@ -90,26 +73,8 @@ function clampDecision(raw: any): FieldGeneralDecision {
 }
 
 async function decide(summaryText: string, commandStyle: string): Promise<FieldGeneralDecision> {
-  const body = {
-    anthropic_version: "bedrock-2023-05-31",
-    max_tokens: 150,
-    // Static rules go in the cached system block; the player's editable command style is
-    // injected in the user turn so it doesn't bust the cached prefix. (cache_control only
-    // bites above Bedrock's min cacheable size — today's savings come from Haiku + gating.)
-    system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-    messages: [
-      {
-        role: "user",
-        content: `Your standing command doctrine (chronological):\n"""${commandStyle}"""\n\nThe commander's MOST RECENT order — weight it heavily; it overrides earlier guidance on conflict:\n"${latestOrder(commandStyle)}"\n\nBattlefield report:\n${summaryText}\n\nYour order (JSON only):`,
-      },
-    ],
-  };
-  const res = await bedrock().send(
-    new InvokeModelCommand({ modelId: MODEL_ID, contentType: "application/json", accept: "application/json", body: JSON.stringify(body) })
-  );
-  const decoded = JSON.parse(new TextDecoder().decode(res.body));
-  const text: string = decoded?.content?.[0]?.text ?? "";
-  return clampDecision(JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)));
+  const input = `Your standing command doctrine (chronological):\n"""${commandStyle}"""\n\nThe commander's MOST RECENT order — weight it heavily; it overrides earlier guidance on conflict:\n"${latestOrder(commandStyle)}"\n\nBattlefield report:\n${summaryText}\n\nYour order (JSON only):`;
+  return clampDecision(await askJSON(SYSTEM, input, 200));
 }
 
 type ApplyFn = (g: GameState, owner: number, kind: "rally" | "defend" | "push", target: DoctrineId | "all", durationTicks: number, label: string) => void;
@@ -131,7 +96,7 @@ export function createFieldGeneral(player: number): FieldGeneralRunner {
   return {
     resetGate() { lastSig = null; lastCallMs = 0; }, // a new order applies NOW: drop the signature gate AND the 30s floor
     maybe(g, apply, notify) {
-      if (!ENABLED || inFlight) return;
+      if (!ENABLED || !hasKey() || inFlight) return;
       const sum = summarize(g, player);
       if (sum.ownCount === 0) return; // nothing to command
 
@@ -149,7 +114,7 @@ export function createFieldGeneral(player: number): FieldGeneralRunner {
           apply(g, player, d.action, d.target, d.durationSec * TICK_HZ, `${d.action} (${d.reason || "field order"})`);
           notify(`${obs} → ${d.action.toUpperCase()} ${d.target} ${d.durationSec}s — ${d.reason}`);
         })
-        .catch((err) => console.warn(`[fieldgeneral p${player}] skipped (${(err as Error).message})`))
+        .catch(() => console.warn(`[fieldgeneral p${player}] OpenAI order skipped`))
         .finally(() => { inFlight = false; });
     },
   };
