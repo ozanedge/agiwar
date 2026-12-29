@@ -1,5 +1,5 @@
-import { askJSON, hasKey } from "./openai.js";
-import { INVESTMENTS, UNIT_STATS, UnitType, trainableFor } from "../../shared/units.js";
+import { askJSON, bedrockEnabled } from "./bedrock.js";
+import { INVESTMENTS, UNIT_STATS, type Faction, trainableFor } from "../../shared/units.js";
 import { stubAdvise } from "../../shared/spec.js";
 import { budgetFor } from "../../shared/doctrine.js";
 import { GameState, INCOME_PER_TICK, playerBonus, DEFAULT_ADVISOR_PROMPT } from "./sim.js";
@@ -9,8 +9,8 @@ import { GameState, INCOME_PER_TICK, playerBonus, DEFAULT_ADVISOR_PROMPT } from 
 const docBudget = (id: string) => { const b = budgetFor(id); return { attack: b.aggressive, intel: b.recon, defense: b.defensive, builder: b.builder, turret: b.turret }; };
 import { latestOrder } from "./compiler.js";
 
-const ENABLED = (process.env.ADVISOR ?? "on") !== "off";
-const MIN_INTERVAL_MS = Number(process.env.ADVISOR_MIN_INTERVAL_MS ?? 20_000);
+const ENABLED = process.env.ADVISOR !== "off";
+const MIN_INTERVAL_MS = 180_000;
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
 
 const SYSTEM = `You are the INVESTMENT ADVISOR for one side in a real-time strategy game. You run the war \
@@ -59,8 +59,14 @@ const clampPct = (n: any) => Math.max(0, Math.min(100, Math.round(Number(n) || 0
 
 interface Allocation { attack: number; intel: number; defense: number; builder: number; turret: number; mixes: Record<string, Record<string, number>>; reason: string; }
 
-async function decide(summaryText: string, doctrine: string, armyDoctrine: string, trainable: UnitType[]): Promise<Allocation> {
+async function decide(summaryText: string, doctrine: string, armyDoctrine: string, faction: Faction): Promise<Allocation> {
+  const local = () => {
+    const order = doctrine.trim() === DEFAULT_ADVISOR_PROMPT.trim() ? "" : latestOrder(doctrine);
+    return stubAdvise(order, docBudget(armyDoctrine), faction);
+  };
+  if (!bedrockEnabled() || process.env.ADVISOR !== "on") return local();
   try {
+    const trainable = trainableFor(faction);
     const input = `Army doctrine for this match: "${armyDoctrine}" — its opening budget stance is ${JSON.stringify(docBudget(armyDoctrine))}; honor it unless the player's orders say otherwise.\n\nEconomic doctrine (chronological):\n"""${doctrine}"""\n\nThe player's MOST RECENT directive — weight it heavily; it overrides earlier notes on conflict:\n"${latestOrder(doctrine)}"\n\nEconomic report:\n${summaryText}\n\nYour allocation (JSON only):`;
     const raw = await askJSON(SYSTEM, input, 450);
     if (!["attack", "intel", "defense", "builder", "turret"].every(k => Number.isFinite(raw[k]))) {
@@ -84,11 +90,7 @@ async function decide(summaryText: string, doctrine: string, armyDoctrine: strin
       reason: typeof raw.reason === "string" ? raw.reason.slice(0, 60) : "",
     };
   } catch {
-    if (hasKey()) console.warn("[advisor] OpenAI unavailable, using keyword budget");
-    // only keyword-match a REAL player order; with just the default prompt, follow the doctrine base
-    // (the default prompt's own words like "attack"/"defense" must not masquerade as a player directive).
-    const order = doctrine.trim() === DEFAULT_ADVISOR_PROMPT.trim() ? "" : latestOrder(doctrine);
-    return stubAdvise(order, docBudget(armyDoctrine));
+    return local();
   }
 }
 
@@ -100,7 +102,7 @@ export interface AdvisorRunner {
 export function createAdvisor(player: number): AdvisorRunner {
   let lastSig: string | null = null, lastCallMs = 0, inFlight = false;
   return {
-    resetGate() { lastSig = null; lastCallMs = 0; }, // a new order applies NOW: drop the signature gate AND the min-interval floor
+    resetGate() { lastSig = null; if (process.env.ADVISOR !== "on") lastCallMs = 0; },
     maybe(g, notify, onChange) {
       if (!ENABLED || inFlight) return;
       const sum = summarize(g, player);
@@ -108,7 +110,7 @@ export function createAdvisor(player: number): AdvisorRunner {
       if (sum.sig === lastSig) return; // event-gated: no material economic change -> no call
       if (now - lastCallMs < MIN_INTERVAL_MS) return;
       lastCallMs = now; lastSig = sum.sig; inFlight = true;
-      decide(sum.text, g.players[player].advisor.prompt, g.players[player].armyDoctrine, trainableFor(g.players[player].faction))
+      decide(sum.text, g.players[player].advisor.prompt, g.players[player].armyDoctrine, g.players[player].faction)
         .then((d) => {
           const p = g.players[player];
           // scale so total allocation never exceeds 100 (remainder = savings)

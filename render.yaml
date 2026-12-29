@@ -15,7 +15,9 @@ services:
         value: "on"
       - key: GAME_PASSWORD
         sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4.1-mini
-      - key: OPENAI_MAX_RPM
-        value: "20"
+      - key: BEDROCK_ENABLED
+        value: "off"
+      - key: FIELD_GENERAL
+        value: "off"
+      - key: ADVISOR
+        value: "local"

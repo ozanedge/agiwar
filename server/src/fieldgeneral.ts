@@ -1,11 +1,11 @@
-import { askJSON, hasKey } from "./openai.js";
+import { askJSON, bedrockEnabled } from "./bedrock.js";
 import type { DoctrineId, FieldGeneralDecision } from "../../shared/types.js";
 import { visionOf } from "../../shared/units.js";
 import { latestOrder } from "./compiler.js";
 import type { GameState } from "./sim.js";
 
-const ENABLED = (process.env.FIELD_GENERAL ?? "on") !== "off";
-const MIN_INTERVAL_MS = Number(process.env.FG_MIN_INTERVAL_MS ?? 30_000); // 30s floor
+const ENABLED = process.env.FIELD_GENERAL === "on";
+const MIN_INTERVAL_MS = 180_000;
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
 
 const SYSTEM = `You are the FIELD GENERAL in a real-time strategy game, commanding one player's army.
@@ -83,7 +83,7 @@ type ApplyFn = (g: GameState, owner: number, kind: "rally" | "defend" | "push", 
  *  players never share signatures or in-flight flags. */
 export interface FieldGeneralRunner {
   maybe(g: GameState, apply: ApplyFn, notify: (text: string) => void): void;
-  /** Force re-evaluation on the next eligible tick (still bounded by the 30s floor) —
+  /** Force re-evaluation on the next eligible tick (still bounded by the three-minute floor) —
    *  called when the player reauthors this general's doctrine. */
   resetGate(): void;
 }
@@ -94,15 +94,15 @@ export function createFieldGeneral(player: number): FieldGeneralRunner {
   let inFlight = false;
 
   return {
-    resetGate() { lastSig = null; lastCallMs = 0; }, // a new order applies NOW: drop the signature gate AND the 30s floor
+    resetGate() { lastSig = null; },
     maybe(g, apply, notify) {
-      if (!ENABLED || !hasKey() || inFlight) return;
+      if (!ENABLED || !bedrockEnabled() || inFlight) return;
       const sum = summarize(g, player);
       if (sum.ownCount === 0) return; // nothing to command
 
       const now = Date.now();
       if (sum.sig === lastSig) return; // EVENT GATE: no material change -> no LLM call, $0
-      if (now - lastCallMs < MIN_INTERVAL_MS) return; // 30s floor even when things change
+      if (now - lastCallMs < MIN_INTERVAL_MS) return; // three-minute floor even when things change
 
       lastCallMs = now;
       lastSig = sum.sig;
@@ -114,7 +114,7 @@ export function createFieldGeneral(player: number): FieldGeneralRunner {
           apply(g, player, d.action, d.target, d.durationSec * TICK_HZ, `${d.action} (${d.reason || "field order"})`);
           notify(`${obs} → ${d.action.toUpperCase()} ${d.target} ${d.durationSec}s — ${d.reason}`);
         })
-        .catch(() => console.warn(`[fieldgeneral p${player}] OpenAI order skipped`))
+        .catch(() => console.warn(`[fieldgeneral p${player}] Bedrock order skipped`))
         .finally(() => { inFlight = false; });
     },
   };

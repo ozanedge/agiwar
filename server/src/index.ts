@@ -2,14 +2,14 @@
 // Each match is a Room with its own GameState, tick loop, and per-player field generals.
 // Matchmaking pairs two humans into a PvP room; a solo player gets a bot opponent.
 import { WebSocketServer, WebSocket } from "ws";
-import { hasKey, model } from "./openai.js";
+import { bedrockEnabled } from "./bedrock.js";
 import { inviteServer } from "./invite.js";
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
 import { UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
-import { compilePolicy } from "./compiler.js";
+import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
 import { AdvisorRunner, createAdvisor } from "./advisor.js";
 import { DecisionRunner, createDecisionRunner } from "./decisions.js";
@@ -90,26 +90,28 @@ const appendMemory = (cur: string, msg: string): string => {
   return (cur + "\n• " + add).split("\n").map((s) => s.trim()).filter(Boolean).slice(-14).join("\n").slice(-4000);
 };
 
-// (re)compile one camp general from its full memory → native doctrine spec + unit mix. Cooldown-gated
-// by the caller; this just runs the compile and pushes the result. Used by both the single-camp edit
-// and the broadcast "command" (which recompiles every off-cooldown camp).
-async function recompileCamp(ws: WebSocket, g: GameState, player: number, camp: Camp, cooldownMs = COOLDOWN_MS) {
-  camp.compiling = true;
-  sendOwnCamps(ws, g, player); // reflect "compiling…"
-  try {
-    const trainable = trainableFor(g.players[player].faction);
-    const { spec, mix, source } = await compilePolicy(camp.prompt, trainable);
-    camp.spec = spec;
-    // only accept a mix that actually trains this faction's units (a stub/foreign mix would zero production)
-    if (mix && trainable.some((u) => (mix[u] ?? 0) > 0)) camp.production.mix = mix;
-    send(ws, { type: "notice", level: "info", text: `${camp.label} retrained via ${source}.` });
-  } catch (err) {
-    send(ws, { type: "notice", level: "error", text: `${camp.label} retrain failed (${(err as Error).message}).` });
-  } finally {
-    camp.compiling = false;
+// A newer order can finish locally while an older Bedrock request is still in flight.
+const pending = new WeakMap<Camp, symbol>();
+async function recompileCamps(ws: WebSocket, g: GameState, player: number, camps: Camp[], cooldownMs: number) {
+  const request = Symbol();
+  for (const camp of camps) {
+    pending.set(camp, request);
+    camp.compiling = true;
     camp.cooldownUntil = wallClock() + cooldownMs;
-    sendOwnCamps(ws, g, player);
   }
+  sendOwnCamps(ws, g, player);
+  const trainable = trainableFor(g.players[player].faction);
+  const results = await compilePolicies(camps.map(({ id, prompt }) => ({ id, prompt })), g.players[player].faction);
+  camps.forEach((camp, i) => {
+    if (pending.get(camp) !== request) return;
+    pending.delete(camp);
+    camp.compiling = false;
+    const { spec, mix, source } = results[i];
+    camp.spec = spec;
+    if (mix && trainable.some(u => (mix[u] ?? 0) > 0)) camp.production.mix = mix;
+    send(ws, { type: "notice", level: "info", text: `${camp.label} retrained via ${source}.` });
+  });
+  sendOwnCamps(ws, g, player);
 }
 
 // Spawn a player's opening forces — uses their (already-set) faction's turret + roster units.
@@ -376,7 +378,7 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
   if (msg.type === "editFieldGeneral") {
     const fgn = g.players[player].fieldGeneral;
     fgn.prompt = appendMemory(fgn.prompt, msg.prompt);
-    room.runners[player]?.resetGate(); // apply on next decision (still bounded by 30s floor)
+    room.runners[player]?.resetGate(); // apply on next decision (still bounded by the three-minute floor)
     sendOwnCamps(ws, g, player);
     send(ws, { type: "notice", level: "info", text: `${fgn.label} noted it — applies on next field decision.` });
     return;
@@ -472,14 +474,11 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
       send(ws, { type: "notice", level: "info", text: `Noted for ${camp.label} — doctrine recompiles in ${Math.ceil((camp.cooldownUntil - now) / 1000)}s.` });
       return;
     }
-    await recompileCamp(ws, g, player, camp);
+    await recompileCamps(ws, g, player, [camp], COOLDOWN_MS);
     return;
   }
 
-  // ONE order → the whole staff. Each commander gets the order in its memory and applies the parts
-  // relevant to its own role: the field general & advisor on their next event-gated decision, and
-  // every camp general recompiles its doctrine now (those still on cooldown just bank the memory and
-  // recompile when it lifts). This is the single command box the player types into.
+  // Broadcasts update the whole staff immediately, bypassing the individual edit cooldown.
   if (msg.type === "command") {
     const text = String(msg.text ?? "").trim();
     if (!text) return;
@@ -489,14 +488,12 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
     for (const camp of p.camps) camp.prompt = appendMemory(camp.prompt, text);
     sendOwnCamps(ws, g, player); // memory now visible on every commander card
     send(ws, { type: "notice", level: "info", text: `▸ EXECUTIVE ORDER to all commanders: "${text.length > 70 ? text.slice(0, 70) + "…" : text}"` });
-    // EXECUTIVE ORDER = instant. Every camp general recompiles its doctrine + unit mix RIGHT NOW
-    // (bypassing the cooldown), so production, ratios, and field tactics all shift at once.
-    for (const camp of p.camps) void recompileCamp(ws, g, player, camp, 0);
+    await recompileCamps(ws, g, player, p.camps, 0);
     return;
   }
 }
 
 console.log(
   `agiwar server on :${PORT} · sim ${TICK_HZ}Hz · net ${NET_HZ}Hz · cooldown ${COOLDOWN_MS / 1000}s · bot-wait ${BOT_WAIT_MS / 1000}s · ` +
-    `AI ${hasKey() ? model : "offline"}`
+    `AI ${bedrockEnabled() ? "metered Bedrock" : "offline"}`
 );

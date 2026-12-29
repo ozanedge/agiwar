@@ -1,6 +1,6 @@
 # Password-protected matches on Render
 
-This runs the web build, matchmaking and simulation in one Node process. Render provides HTTPS and secure WebSockets on one domain. No separate AWS or Vercel service is needed.
+This runs the web build, matchmaking and simulation in one Node process. Render provides HTTPS and secure WebSockets on one domain. The default keyword mode needs no other service.
 
 ## First deployment
 
@@ -12,21 +12,12 @@ This runs the web build, matchmaking and simulation in one Node process. Render 
 
 For a returning signed-in player, open the root path for matchmaking or append `/?solo` for a bot. On the invitation screen the selected button determines the mode.
 
-## Connect OpenAI
+## Optional Amazon Bedrock
 
-In the Render service, open **Environment**, add `OPENAI_API_KEY` with a dedicated
-[OpenAI project key](https://platform.openai.com/api-keys), then save and redeploy.
-Keep the key server-side. Never put it in a `VITE_` variable or send it to players.
-ChatGPT and Codex sign-ins do not cover API billing. The key is optional for offline play.
-
-With a key, the game sends player orders and game summaries to the Responses API with
-`store: false`. The default model is `gpt-4.1-mini`. One broadcast may trigger four camp
-compilations plus an advisor and field decision. `OPENAI_MAX_RPM` defaults to 20 requests
-per minute across the instance. API costs depend on usage. Configure project limits and
-alerts separately. On failure, the game uses local keyword orders and skips field overrides.
-
-Relay an order and look for **retrained via openai** in the game. **retrained via stub**
-indicates the keyword fallback. Check the service logs and API project if fallback persists.
+The default configuration runs the simulation and matchmaking with keyword-based orders.
+To enable Nova Micro, follow the [Bedrock budget and deployment guide](bedrock.md).
+Both modes use the same invite password. If the budget gate declines an order, the match
+continues using local rules.
 
 ## Operation
 

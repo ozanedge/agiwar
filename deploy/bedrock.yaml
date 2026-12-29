@@ -1,0 +1,122 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: AGIWAR private Bedrock gateway. Deploy once per AWS account in us-west-2.
+Parameters:
+  ApprovedMonth:
+    Type: String
+    Default: "off"
+    AllowedPattern: 'off|[0-9]{4}-(0[1-9]|1[0-2])'
+    Description: "UTC YYYY-MM after checking US Nova Micro rates (at most $0.10/M input and $0.50/M output). Otherwise leave off."
+Resources:
+  Ledger:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: agiwar-bedrock-budget
+      DeletionProtectionEnabled: true
+      AttributeDefinitions:
+        - { AttributeName: billingMonth, AttributeType: S }
+      KeySchema:
+        - { AttributeName: billingMonth, KeyType: HASH }
+      ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+  GatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReserveAndInvokeNovaMicro
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: { Fn::GetAtt: [Ledger, Arn] }
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - Fn::Sub: arn:aws:bedrock:us-west-2:${AWS::AccountId}:inference-profile/us.amazon.nova-micro-v1:0
+                  - arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-micro-v1:0
+                  - arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0
+                  - arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-micro-v1:0
+  Gateway:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: agiwar-bedrock
+      Role: { Fn::GetAtt: [GatewayRole, Arn] }
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Timeout: 12
+      MemorySize: 256
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          APPROVED_MONTH: { Ref: ApprovedMonth }
+      Code:
+        ZipFile: |
+          const { DynamoDBClient, UpdateItemCommand } = require("@aws-sdk/client-dynamodb");
+          const { BedrockRuntimeClient, ConverseCommand } = require("@aws-sdk/client-bedrock-runtime");
+          const config = { region: "us-west-2", maxAttempts: 1 };
+          const ledger = new DynamoDBClient(config);
+          const bedrock = new BedrockRuntimeClient(config);
+          const denied = { text: null };
+
+          exports.handler = async ({ instructions, input, maxTokens }) => {
+            const now = Date.now();
+            const iso = new Date(now).toISOString();
+            const month = iso.slice(0, 7);
+            if (process.env.AWS_REGION !== config.region || month !== process.env.APPROVED_MONTH) return denied;
+            if (typeof instructions !== "string" || typeof input !== "string" ||
+                Buffer.byteLength(instructions) + Buffer.byteLength(input) > 16384 ||
+                !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 1024) return denied;
+
+            // Each reservation spends a full two cents, even on timeout or invalid output.
+            // One atomic update covers all players, processes and Lambda instances.
+            try {
+              const reservation = await ledger.send(new UpdateItemCommand({
+                TableName: "agiwar-bedrock-budget",
+                Key: { billingMonth: { S: month } },
+                UpdateExpression: "SET #next = :next ADD #used :one, #day :one",
+                ConditionExpression: "(attribute_not_exists(#used) OR #used < :monthly) AND " +
+                  "(attribute_not_exists(#day) OR #day < :daily) AND " +
+                  "(attribute_not_exists(#next) OR #next <= :now)",
+                ExpressionAttributeNames: { "#used": "calls", "#day": "day" + iso.slice(8,10), "#next": "nextCall" },
+                ExpressionAttributeValues: {
+                  ":one": { N: "1" }, ":monthly": { N: "2000" }, ":daily": { N: "96" },
+                  ":now": { N: String(now) }, ":next": { N: String(now + 5000) }
+                },
+                ReturnValues: "UPDATED_NEW"
+              }));
+              if (!reservation.Attributes?.calls?.N) return denied;
+              // Leave time to finish before the next UTC day or month.
+              if (new Date(Date.now() + 60000).toISOString().slice(0,10) !== iso.slice(0,10)) return denied;
+              const result = await bedrock.send(new ConverseCommand({
+                modelId: "us.amazon.nova-micro-v1:0",
+                system: [{ text: instructions }],
+                messages: [{ role: "user", content: [{ text: input }] }],
+                inferenceConfig: { temperature: 0, maxTokens }
+              }), { abortSignal: AbortSignal.timeout(8500) });
+              if (result.stopReason !== "end_turn") return denied;
+              return { text: result.output?.message?.content?.[0]?.text ?? null };
+            } catch {
+              // Missing ledger, conditional failures, uncertain writes and model errors all go offline.
+              return denied;
+            }
+          };
+  RenderInvokeOnly:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Attach only this policy to the dedicated AGIWAR game identity.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: { Fn::GetAtt: [Gateway, Arn] }
+Outputs:
+  RenderPolicyArn:
+    Value: { Ref: RenderInvokeOnly }

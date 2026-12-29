@@ -1,11 +1,11 @@
 # agiwar — design decisions (locked)
 
-## Control hierarchy (4 generals)
+## Control hierarchy (5 generals)
 
 | Role | Count | Cadence | Output | LLM |
 |---|---|---|---|---|
-| Camp generals | 3 | On edit, **3-min cooldown** | Compiled `BehaviorSpec` → native doctrine for all troops in that camp | Rare (compile-on-edit) |
-| Field general | 1 | **Event-gated, 30 s floor** | Time-boxed override orders | OpenAI, only on material change |
+| Camp generals | 4 | On edit, **3-min cooldown** | Compiled `BehaviorSpec` → native doctrine for all troops in that camp | Rare (compile-on-edit) |
+| Field general | 1 | **Event-gated, 180 s floor** | Time-boxed override orders | Optional Bedrock on material change |
 | Tactical sim | — | Every tick (server) | Actual movement & targeting | None (deterministic) |
 
 ## Two-layer control
@@ -28,7 +28,7 @@
 
 - Each **match is a Room** (`server/src/index.ts`) with its own `GameState`, tick loop, and
   per-player field-general runners. State is per-player: `GameState.players[2]`, each with its
-  own 3 camps + field general. A player only ever sees/edits their own generals.
+  own 4 camps + field general. A player only ever sees/edits their own generals.
 - **Matchmaking**: a connecting client pairs with a waiting human into a PvP room; if none
   arrives within `BOT_WAIT_MS`, it gets a bot opponent (bot has no LLM field general — keeps cost
   off the bot). Room is torn down when its last human disconnects.
@@ -46,17 +46,13 @@ cannot break balance — it can only move legal dials.
 
 ## AI calls and cost control
 
-The server uses the OpenAI Responses API when `OPENAI_API_KEY` is present. The default
-`OPENAI_MODEL` is `gpt-4.1-mini`. There are no calls on the per-tick simulation path.
-
-- Battlefield and economic summaries trigger decisions on material changes. The default
-  intervals are 30 seconds and 20 seconds. Explicit orders reset those gates.
-- A broadcast can recompile four camps immediately and trigger both staff roles. A sliding
-  window limits all rooms together to `OPENAI_MAX_RPM` requests per minute (default 20).
-- Each request has a 10-second timeout and an output token limit. Missing credentials,
-  errors and exhausted requests fall back to keyword doctrines and budgets. The field
-  general skips its override if the model is unavailable.
-- Use `FIELD_GENERAL=off` and `ADVISOR=off` to disable automatic decisions.
+One player broadcast compiles all four camps in a single request. The default deployment
+uses local rules until a server operator enables the [Bedrock gateway](../deploy/bedrock.md).
+The gateway reserves one slot before calling Amazon Nova Micro. Exhaustion or failure uses
+local behavior, production and spending rules. No game tick waits for AWS.
+The optional field general and model-backed advisor each require explicit opt-in
+(`FIELD_GENERAL=on`, `ADVISOR=on`) and share the same quota. Each runner waits at least
+three minutes between model attempts even when new orders reset the event gate.
 
 See [Render hosting](../deploy/render.md) for the invite-only deployment. The infrastructure
 below describes the separate AWS deployment option.
