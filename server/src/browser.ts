@@ -83,7 +83,7 @@ self.onmessage=({data}:MessageEvent)=>{
       if (data.saved) {
         try {
           const saved:Snapshot=JSON.parse(data.saved);
-          if ((saved.version===1 || saved.version===2) && Number.isInteger(saved.seed) && saved.game?.players?.length===2 &&
+          if ((saved.version===1 || saved.version===2 || saved.version===3) && Number.isInteger(saved.seed) && saved.game?.players?.length===2 &&
               Array.isArray(saved.game.units) && Number.isInteger(saved.game.tick)) {
             engine=session(saved.seed,Date.now(),0,true,send,saved);
           }

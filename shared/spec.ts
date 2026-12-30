@@ -1,6 +1,6 @@
 // Validation/clamping for BehaviorSpec + doctrine presets + the deterministic
 // keyword-stub compiler used as a fallback when Amazon Bedrock is unreachable.
-import { FACTION_ROLE_UNIT, type Faction } from "./units.js";
+import { FACTION_EXTRA_UNIT, FACTION_ROLE_UNIT, type Faction } from "./units.js";
 import type { BehaviorSpec, DoctrineId } from "./types.js";
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -65,17 +65,20 @@ export function stubCompile(prompt: string): BehaviorSpec {
 }
 
 /** Keyword fallback for the unit MIX (what types a camp trains), used when Amazon Bedrock is down.
- *  Returns weights over the trainable types; matched roles get equal weights, default = attack. */
+ *  A tactical order without a production request leaves the existing mix intact. */
 export function stubMix(prompt: string, faction: Faction = "anthropic"): Record<string, number> {
-  const p = prompt.toLowerCase();
+  const raw = prompt.toLowerCase();
+  const rockets = /\b(?:(?:rockets?|missiles?)(?: (?:troopers?|troops?|squads?|infantry))?|anti[ -]?(?:air(?:craft)?|tank|armor)|air defen[cs]e|aa)\b/g;
+  const p = raw.replace(rockets, "");
   const has = (...ws: string[]) => ws.some((w) => p.includes(w));
   const units = FACTION_ROLE_UNIT[faction];
   const mix: Record<string, number> = {};
+  if (p !== raw) mix[FACTION_EXTRA_UNIT[faction]] = 100;
   if (has("drone", "scout", "recon", "eyes", "surveil", "spotter")) mix[units.recon] = 100;
   if (has("tank", "armor", "heavy", "siege")) mix[units.defensive] = 100;
   if (has("humvee", "fast", "raid", "harass", "mobile")) mix[units.builder] = 100;
   if (has("gunner", "infantry", "soldier", "rifle", "troops")) mix[units.aggressive] = 100;
-  return Object.keys(mix).length ? mix : { [units.aggressive]: 100 };
+  return mix;
 }
 
 /** Deterministic fallback ADVISOR (used when Amazon Bedrock is down): maps the player's MOST RECENT order
@@ -103,8 +106,8 @@ export function stubAdvise(prompt: string, base?: { attack: number; intel: numbe
   }
   // unit mix — if the order names a unit type, set EVERY camp to it (covers "ALL DEFENSE TANKS").
   const mixes: Record<string, Record<string, number>> = {};
-  if (has("tank", "armor", "heavy", "humvee", "fast", "raid", "drone", "scout", "gunner", "infantry", "soldier", "rifle", "troops", "siege", "harass")) {
-    const u = stubMix(latest, faction);
+  const u = stubMix(latest, faction);
+  if (Object.keys(u).length) {
     for (const c of ["aggressive", "recon", "defensive", "builder"]) mixes[c] = { ...u };
   }
   return { ...b, mixes, reason: "offline (no LLM)" };
@@ -118,5 +121,5 @@ export const SPEC_SCHEMA_HINT = `Return ONLY a JSON object with these fields:
   "retreatHealthPct": number 0..1,  // flee to base below this hp fraction; 0 = never flee
   "explorationBias": number 0..1,   // 0 = hug base/push enemy base, 1 = roam seeking the unknown
   "defendRadius": integer 2..20 or null, // leash to base in cells; null = free to roam
-  "mix": { "gunner": number, "tank": number, "humvee": number, "drone": number } // relative weights of which unit types this camp TRAINS (drone = unarmed high-vision scout). Use whatever fits the general's intent; omit types you don't want.
+  "mix": { "<unit key>": number } or null // relative production weights keyed by the supplied roster. Use null to preserve the current mix for tactical orders.
 }`;

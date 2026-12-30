@@ -5,7 +5,7 @@ import {beforeTick,afterTick,destination} from "./campaign.js";
 // (unitId, tick) so a match is fully reproducible and replayable.
 import type { Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
-import { UNIT_STATS, UnitType, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, isJetUnit, canTargetAir, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
+import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, type ArmyMods } from "../../shared/doctrine.js";
 import { ARTIFACTS, ULTIMATES, ultimateKey } from "../../shared/ultimates.js";
@@ -32,7 +32,7 @@ const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
 // default budget allocation per camp (% of income) + unit mix (weights). Players tune live.
 // Sum of budgets < 100 -> the remainder banks as savings for turrets.
 const DEFAULT_PROD: Record<DoctrineId, { budgetPct: number; mix: Partial<Record<UnitType, number>> }> = {
-  aggressive: { budgetPct: 30, mix: { gunner: 100 } }, // Attack budget
+  aggressive: { budgetPct: 30, mix: { gunner: 70, rocket: 30 } }, // Attack budget
   recon: { budgetPct: 12, mix: { drone: 100 } }, // Intelligence budget — drones are our eyes
   defensive: { budgetPct: 15, mix: { tank: 100 } }, // Defense budget
   builder: { budgetPct: 10, mix: { humvee: 100 } }, // Builder budget — units hunt outposts
@@ -217,7 +217,13 @@ export function setFaction(g: GameState, owner: number, faction: Faction): void 
   const p = g.players[owner];
   if (!p) return;
   p.faction = faction;
-  for (const camp of p.camps) camp.production.mix = { [FACTION_ROLE_UNIT[faction][camp.id as CampRole]]: 100 };
+  for (const camp of p.camps) {
+    const unit = FACTION_ROLE_UNIT[faction][camp.id as CampRole];
+    // Keep an answer to vehicles and aircraft in each faction's opening force.
+    camp.production.mix = camp.id === "aggressive"
+      ? { [unit]: 70, [FACTION_EXTRA_UNIT[faction]]: 30 }
+      : { [unit]: 100 };
+  }
 }
 
 export const DEFAULT_ADVISOR_PROMPT =
@@ -367,34 +373,9 @@ function touchFlow(g: GameState, tx: number, ty: number) {
   const c = g.dynFlow.get(qy * GRID_W + qx); if (c) c.tick = g.tick;
 }
 
-/** Step one cell down an arbitrary distance field, skipping occupied cells. Returns whether it moved. */
-function stepDownField(g: GameState, u: UnitState, dist: Int32Array): boolean {
-  const W = GRID_W;
-  let bx = u.x, by = u.y, best = dist[u.y * W + u.x];
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!dx && !dy) continue;
-    const nx = u.x + dx, ny = u.y + dy;
-    if (nx < 0 || ny < 0 || nx >= GRID_W || ny >= GRID_H || unitBlocked(u, nx, ny)) continue;
-    const d = dist[ny * W + nx];
-    if (d < best) { best = d; bx = nx; by = ny; }
-  }
-  if (bx !== u.x || by !== u.y) { u.dx = sign(bx - u.x); u.dy = sign(by - u.y); placeUnit(u, bx, by); return true; }
-  return false;
-}
-
-/** Step one cell down the flow field toward base[owner] — globally routed around terrain. */
 function stepToBase(g: GameState, u: UnitState, owner: number) {
-  const W = GRID_W, dist = g.flow[owner];
-  let bx = u.x, by = u.y, best = dist[u.y * W + u.x];
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!dx && !dy) continue;
-    const nx = u.x + dx, ny = u.y + dy;
-    if (nx < 0 || ny < 0 || nx >= GRID_W || ny >= GRID_H) continue;
-    if (unitBlocked(u, nx, ny)) continue; // keep clear of other units (size-aware) — else queue up
-    const d = dist[ny * W + nx];
-    if (d < best) { best = d; bx = nx; by = ny; }
-  }
-  if (bx !== u.x || by !== u.y) { u.dx = sign(bx - u.x); u.dy = sign(by - u.y); placeUnit(u, bx, by); } // heading + move (else wait)
+  const base = g.bases[owner];
+  moveToward(g, u, base.x, base.y, g.flow[owner]);
 }
 
 // Rebuild both base fields and discard cached local routes when a bridge changes.
@@ -544,25 +525,37 @@ function effectiveSpec(g: GameState, u: UnitState): BehaviorSpec {
 }
 
 type Target = { x: number; y: number; owner: number; ref: { hp: number }; unit?: UnitState };
-function nearestEnemy(g: GameState, u: UnitState): Target | null {
-  let best: Target | null = null;
-  let bestD = Infinity;
-  const consider = (x: number, y: number, owner: number, ref: { hp: number }, unit?: UnitState) => {
-    const d = cheb(u.x, u.y, x, y);
-    if (d < bestD) { bestD = d; best = { x, y, owner, ref, unit }; }
+// Prefer a good matchup among targets we can actually hit. Don't chase
+// a distant counter target past a closer threat or outside the guard leash.
+function selectEnemy(g: GameState, u: UnitState, range: number, leash?: number): Target | null {
+  let best: Target | null = null, bestRank = -1, bestD = Infinity;
+  const home = g.bases[u.owner], momentum = UNIT_STATS[u.unit].momentum;
+  const reach = range + footOf(u) * 0.7;
+  const consider = (ref: { x:number; y:number; owner:number; hp:number }, unit?: UnitState) => {
+    const {x, y, owner} = ref;
+    if (owner < 0 || owner === u.owner || ref.hp <= 0) return;
+    if (leash != null && cheb(x,y,home.x,home.y) > leash) return;
+    const d = cheb(u.x,u.y,x,y);
+    // A target's footprint radius is capped at six cells. Skip distant
+    // candidates before asking for their exact reach in crowded battles.
+    if (d > reach + 6 && (bestRank > 0 || d >= bestD)) return;
+    const category = targetClass(unit?.unit);
+    const multiplier = effectiveness(u.unit, category);
+    if (!multiplier) return;
+    const inReach = d <= reach || (unit && d <= reach + footOf(unit) * 0.7);
+    let rank = 0;
+    if (inReach && (!momentum || inFireArc(u,x,y))) {
+      // An aircraft's firing window is short. Engage it first on dual-role launchers.
+      rank = category === "air" ? 3 : multiplier >= 1 ? 2 : 1;
+    }
+    if (rank > bestRank || (rank === bestRank && d < bestD)) {
+      bestRank = rank; bestD = d;
+      best = { x, y, owner, ref, unit };
+    }
   };
-  const uAA = canTargetAir(u.unit); // only anti-air units can lock onto fast jets
-  const airHunter = !!UNIT_STATS[u.unit].airOnly; // Fire/Tesla Jet: hunts airborne enemies only
-  for (const e of g.units) {
-    if (e.owner === u.owner || e.hp <= 0) continue;
-    if (!uAA && isJetUnit(e.unit)) continue; // jets fly too fast for guns to track
-    if (airHunter && !UNIT_STATS[e.unit].flying) continue; // air-to-air specialist ignores everything on the ground
-    consider(e.x, e.y, e.owner, e, e);
-  }
-  if (!airHunter) {
-    for (const b of g.bases) if (b.owner !== u.owner && b.hp > 0) consider(b.x, b.y, b.owner, b);
-    for (const a of g.outposts) if (a.owner >= 0 && a.owner !== u.owner && a.hp > 0) consider(a.x, a.y, a.owner, a); // siege enemy outposts
-  }
+  for (const e of g.units) consider(e,e);
+  for (const b of g.bases) consider(b);
+  for (const a of g.outposts) consider(a);
   return best;
 }
 
@@ -673,26 +666,121 @@ const tryStep = (g: GameState, u: UnitState, dx: number, dy: number) => {
   u.dx = dx; u.dy = dy; moveUnit(u, nx, ny); return true; // record heading + occupancy
 };
 
-// Local stepper for DYNAMIC targets (chasing a unit, sieging an outpost): pick the passable
-// neighbor that gets closest to the target; if none improves, slide laterally to skirt walls.
-function moveToward(g: GameState, u: UnitState, tx: number, ty: number) {
-  const cur = cheb(u.x, u.y, tx, ty);
-  let bx = u.x, by = u.y, best = cur;
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!dx && !dy) continue;
-    const nx = u.x + dx, ny = u.y + dy;
-    if (!canEnter(g, u, nx, ny)) continue;
-    const d = cheb(nx, ny, tx, ty);
-    if (d < best) { best = d; bx = nx; by = ny; }
+// Static flow fields know the terrain, but friendly formations change every tick.
+// Search only when there is no free downhill step. Reuse scratch space and bound
+// the number of searches so a crowd at a closed crossing can't stall the match.
+const DETOUR_RADIUS = 32, SIDE = 2 * DETOUR_RADIUS + 1, CENTER = DETOUR_RADIUS * (SIDE + 1);
+const parent = new Int16Array(SIDE * SIDE), queue = new Int16Array(SIDE * SIDE);
+const DETOUR_BUDGET = 16;
+let detoursLeft = 0;
+// Reserve half the searches for the oldest deferred requests. Otherwise the
+// first army in the decision loop can monopolize every tick at a busy rally.
+const priority = new Set<number>();
+function beginDetours(g: GameState) {
+  priority.clear();
+  const waiting = g.units.filter(u => u.rerouteAt != null && u.rerouteAt <= g.tick);
+  waiting.sort((a,b) => a.rerouteAt! - b.rerouteAt! || a.id - b.id);
+  for (const u of waiting.slice(0, DETOUR_BUDGET / 2)) {
+    priority.add(u.id);
+    u.rerouteAt = undefined;
   }
-  if (bx !== u.x || by !== u.y) { u.dx = sign(bx - u.x); u.dy = sign(by - u.y); moveUnit(u, bx, by); return; }
-  // local minimum — slide along the obstacle (any passable neighbor that doesn't retreat)
-  for (const [cx, cy] of [[sign(tx - u.x), 0], [0, sign(ty - u.y)], [sign(tx - u.x), -sign(ty - u.y) || 1], [-sign(tx - u.x) || 1, sign(ty - u.y)]] as [number, number][])
-    if (cheb(u.x + cx, u.y + cy, tx, ty) <= cur && tryStep(g, u, cx, cy)) return;
+  detoursLeft = DETOUR_BUDGET - priority.size;
 }
 
-// Sophisticated path to a DYNAMIC target: a global flow field (BFS from the goal) routes around
-// terrain/cliffs at range, with the local greedy stepper handling the final approach + occupancy.
+function findDetour(g: GameState, u: UnitState, tx: number, ty: number, field?: Int32Array) {
+  const start = field ? field[u.y * GRID_W + u.x] : cheb(u.x, u.y, tx, ty);
+  const left = u.x - DETOUR_RADIUS, top = u.y - DETOUR_RADIUS;
+  // Stagger equal choices across the formation without randomness.
+  const side = u.id % 2 ? 1 : -1;
+  parent.fill(-1);
+  parent[CENTER] = CENTER;
+  queue[0] = CENTER;
+  let tail = 1;
+  for (let head = 0; head < tail; head++) {
+    const k = queue[head], cx = k % SIDE, cy = Math.floor(k / SIDE);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const nx = cx + i * side, ny = cy + j * side;
+      if (nx < 0 || ny < 0 || nx >= SIDE || ny >= SIDE) continue;
+      const n = ny * SIDE + nx;
+      if (parent[n] !== -1) continue;
+      parent[n] = k;
+      const x = left + nx, y = top + ny;
+      if (!canEnter(g, u, x, y)) continue;
+      const score = field ? field[y * GRID_W + x] : cheb(x, y, tx, ty);
+      if (score < start) {
+        // Stop at the first cell past the obstruction. Store in reverse for pop().
+        const steps: number[] = [];
+        for (let t = n; t !== CENTER; t = parent[t]) {
+          steps.push((top + Math.floor(t / SIDE)) * GRID_W + left + t % SIDE);
+        }
+        return steps;
+      }
+      queue[tail++] = n;
+    }
+  }
+  return null;
+}
+
+function followDetour(g: GameState, u: UnitState, tx: number, ty: number): boolean {
+  const route = u.detour;
+  if (!route) return false;
+  // A new order, displacement or moving blocker invalidates the remaining path.
+  if (route.at === u.y * GRID_W + u.x && g.tick <= route.until && cheb(tx, ty, route.tx, route.ty) <= 3) {
+    const cell = route.steps.pop()!;
+    const dx = cell % GRID_W - u.x, dy = Math.floor(cell / GRID_W) - u.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) === 1 && tryStep(g, u, dx, dy)) {
+      route.at = cell;
+      route.until = g.tick + 10;
+      if (!route.steps.length) u.detour = undefined;
+      return true;
+    }
+  }
+  u.detour = undefined;
+  return false;
+}
+
+// Ground units follow their terrain field. Hovering aircraft use distance alone.
+// Commit to a side until clear, even if the first steps temporarily lead away.
+function moveToward(g: GameState, u: UnitState, tx: number, ty: number, field?: Int32Array) {
+  if (u.detour && followDetour(g, u, tx, ty)) return;
+  const cur = field ? field[u.y * GRID_W + u.x] : cheb(u.x, u.y, tx, ty);
+  if (cur === 0) return;
+  let best = cur, tie = Infinity, bx = u.x, by = u.y;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    const x = u.x + dx, y = u.y + dy;
+    if (!inBounds(x, y)) continue;
+    const score = field ? field[y * GRID_W + x] : cheb(x, y, tx, ty);
+    if (score >= cur || score > best) continue;
+    const direct = (tx - x) ** 2 + (ty - y) ** 2;
+    if ((score === best && direct >= tie) || !canEnter(g, u, x, y)) continue;
+    best = score; tie = direct; bx = x; by = y;
+  }
+  if (best < cur) {
+    u.dx = bx - u.x; u.dy = by - u.y;
+    placeUnit(u, bx, by);
+    u.rerouteAt = undefined;
+    return;
+  }
+  if ((u.rerouteAt ?? 0) > g.tick) return;
+  if (!priority.delete(u.id)) {
+    if (detoursLeft <= 0) {
+      u.rerouteAt ??= g.tick;
+      return;
+    }
+    detoursLeft--;
+  }
+  u.rerouteAt = undefined;
+  const steps = findDetour(g, u, tx, ty, field);
+  if (!steps) {
+    // A sealed lane can reopen. Check direct movement every step while waiting.
+    u.rerouteAt = g.tick + 4 + u.id % 5;
+    return;
+  }
+  u.detour = { tx, ty, at: u.y * GRID_W + u.x, until: g.tick + 10, steps };
+  followDetour(g, u, tx, ty);
+}
+
 // Fast fixed-wing flyers (jets/banshees) never stop: they hold forward momentum and bank toward the
 // target by a capped turn rate, so they overshoot and make WIDE sweeping passes (turn radius ≈ 1/FLY_TURN
 // fine cells). `_hdg` is the persisted flight heading (radians); position becomes fractional (in the air).
@@ -700,6 +788,14 @@ const FLY_TURN = 0.038; // max radians turned per fine-cell step → very wide a
 const FLY_FIRE_ARC = 0.9; // can only fire on a target within ±~52° of its nose (ahead, never behind)
 const REAR_ARC = 1.9; // heavy gunship: target must be >~109° off the nose (behind it) to be in the rear-gun arc
 const FLY_OOB = 80; // how far (fine cells) a flyer may stray off-map to complete a wide bank before being pulled back
+function inFireArc(u: UnitState, x: number, y: number) {
+  const heading = (u as UnitState & {_hdg?:number})._hdg ??
+    Math.atan2(u.dy || (u.owner === 0 ? -1 : 1), u.dx || 0.0001);
+  let off = Math.atan2(y-u.y,x-u.x)-heading;
+  while (off > Math.PI) off -= 2*Math.PI;
+  while (off < -Math.PI) off += 2*Math.PI;
+  return u.unit === "nod_dronewing" ? Math.abs(off) >= REAR_ARC : Math.abs(off) <= FLY_FIRE_ARC;
+}
 function flyMomentum(g: GameState, u: UnitState, tx: number, ty: number) {
   const h0 = (u as any)._hdg;
   const cur = typeof h0 === "number" ? h0 : Math.atan2(u.dy || (u.owner === 0 ? -1 : 1), u.dx || 0.0001);
@@ -739,9 +835,12 @@ function flyMomentum(g: GameState, u: UnitState, tx: number, ty: number) {
 function navigate(g: GameState, u: UnitState, tx: number, ty: number) {
   if (cheb(u.x, u.y, tx, ty) > 2 * GRID_SCALE) {
     const field = flowTo(g, tx, ty);
-    if (field && field[u.y * GRID_W + u.x] < 1e9) { touchFlow(g, tx, ty); if (stepDownField(g, u, field)) return; }
+    if (field && field[u.y * GRID_W + u.x] < 1e9) {
+      touchFlow(g, tx, ty);
+      return moveToward(g, u, tx, ty, field);
+    }
   }
-  moveToward(g, u, tx, ty); // close range, off-field, or field stalled → local steering
+  moveToward(g, u, tx, ty); // close range or off-field
 }
 
 function wander(g: GameState, u: UnitState) {
@@ -856,18 +955,18 @@ function decide(g: GameState, u: UnitState) {
     if (launcher) u.rocketReadyAt = g.tick + reload;
   };
 
-  // 0) stationary buildings (turrets): no doctrine — just fire on the nearest enemy in range
+  // 0) stationary buildings fire at the best matchup within range
   if (stats.stationary) {
-    const e = nearestEnemy(g, u);
+    const e = selectEnemy(g, u, range);
     if (e) { u.dx = sign(e.x - u.x); u.dy = sign(e.y - u.y); if (reachTo(u, e) <= range) atk(e); } // aim at target
     return;
   }
 
   // 0b) FAST FIXED-WING FLYERS (jets/banshees): never stop. Hold momentum and bank into wide turns —
-  // sweep the nearest enemy (or push the enemy base when none in sight), firing on the pass, then arc
+  // sweep the selected enemy (or push the enemy base when none in sight), firing on the pass, then arc
   // back around. They overshoot rather than hover, so they can't "stall and fall".
   if (stats.momentum) {
-    const tgt = isScout ? null : nearestEnemy(g, u);
+    const tgt = isScout ? null : selectEnemy(g, u, range);
     const foeBase = g.bases.find((b) => b.owner !== u.owner);
     // air-to-air specialists never strafe the enemy base: with no aircraft to hunt they circle home airspace.
     const idleX = stats.airOnly || !foeBase ? g.bases[u.owner].x : foeBase.x;
@@ -893,17 +992,9 @@ function decide(g: GameState, u: UnitState) {
         ty = anchor.y + (dy / dd) * back;
       }
     }
-    // FORWARD GUNS ONLY: fire only when the target is within a cone ahead of the nose (never behind).
-    if (tgt && reachTo(u, tgt) <= range) {
-      const hdg = typeof (u as any)._hdg === "number" ? (u as any)._hdg : Math.atan2(u.dy || (u.owner === 0 ? -1 : 1), u.dx || 0.0001);
-      let off = Math.atan2(tgt.y - u.y, tgt.x - u.x) - hdg;
-      while (off > Math.PI) off -= 2 * Math.PI;
-      while (off < -Math.PI) off += 2 * Math.PI;
-      const rear = u.unit === "nod_dronewing"; // heavy gunship fires ONLY backward (rear arc); jets fire forward
-      if (rear ? Math.abs(off) >= REAR_ARC : Math.abs(off) <= FLY_FIRE_ARC) {
-        atk(tgt); // strafe on the pass, when lined up
-        if (canAttack && stats.rearmSecs) u.rearming = true; // one pass, one shot — now home to reload
-      }
+    if (tgt && reachTo(u,tgt) <= range && inFireArc(u,tgt.x,tgt.y)) {
+      atk(tgt);
+      if (canAttack && stats.rearmSecs) u.rearming = true;
     }
     if (canMove) for (let i = 0; i < stepBoost; i++) flyMomentum(g, u, tx, ty);
     return;
@@ -930,7 +1021,7 @@ function decide(g: GameState, u: UnitState) {
       atk({x:hq.x,y:hq.y,owner:hq.owner,ref:hq});
       return;
     }
-    const foe=!isScout?nearestEnemy(g,u):null;
+    const foe=!isScout?selectEnemy(g,u,range):null;
     if(foe&&reachTo(u,foe)<=range){atk(foe);return;}
     if(foe&&dist(foe,waypoint)<45&&reachTo(u,foe)<range+28){mv(foe.x,foe.y);return;}
     if(assault||dist(u,waypoint)>(fly?16:7))mv(waypoint.x,waypoint.y);
@@ -943,7 +1034,7 @@ function decide(g: GameState, u: UnitState) {
     // engineers, not pacifists: if an enemy is contesting LOCALLY (e.g. another builder fighting over
     // the same outpost, or a threat closing in), break off and ENGAGE it — close to range and fire —
     // instead of passively channeling across the outpost from an enemy. Clear it, then resume capturing.
-    const foe = nearestEnemy(g, u);
+    const foe = selectEnemy(g, u, range);
     const foeDist = foe ? reachTo(u, foe) : Infinity;
     if (!isScout && foe && foeDist <= 12 * GRID_SCALE) {
       if (foeDist <= range) atk(foe); else mv(foe.x, foe.y);
@@ -962,14 +1053,13 @@ function decide(g: GameState, u: UnitState) {
     return;
   }
 
-  const enemy = nearestEnemy(g, u);
+  const leash = spec.defendRadius == null ? undefined : spec.defendRadius * GRID_SCALE;
+  const enemy = isScout ? null : selectEnemy(g, u, range, leash);
   const enemyDist = enemy ? reachTo(u, enemy) : Infinity;
 
   // 2) leashed defenders: only engage intruders near base, else return to guard ring
-  if (!isScout && spec.defendRadius != null) {
-    const leash = spec.defendRadius * GRID_SCALE; // spec radii are in coarse cells → scale to fine cells
-    const intruder = enemy && cheb(enemy.x, enemy.y, myBase.x, myBase.y) <= leash;
-    if (intruder) {
+  if (!isScout && leash != null) {
+    if (enemy) {
       if (enemyDist <= range) atk(enemy!);
       else mv(enemy!.x, enemy!.y);
     } else {
@@ -1042,7 +1132,9 @@ function decide(g: GameState, u: UnitState) {
 
 function attack(g: GameState, u: UnitState, target: Target) {
   const stats = UNIT_STATS[u.unit];
-  if (stats.dmg <= 0) return; // unarmed (drones)
+  const category = targetClass(target.unit?.unit);
+  const matchup = effectiveness(u.unit, category);
+  if (!matchup) return;
   const mods = playerMods(g, u.owner);
   const b = playerBonus(g, u.owner); // percentage upgrades (multipliers; armor = damage-reduction fraction)
   // ACCURACY: base per-type hit chance, falling off with distance (point-blank reliable, the far
@@ -1054,7 +1146,7 @@ function attack(g: GameState, u: UnitState, target: Target) {
   const hitChance = Math.max(0.1, Math.min(0.98, stats.accuracy * g.front.weather.accuracy * falloff * highSteady * moraleAccFactor(g.players[u.owner].morale)));
   const hit = hash01(u.id + 91, g.tick) < hitChance; // decorrelated from movement/engage rolls
   if (target.unit) underAttack.set(target.unit.id, g.tick); // beacon: this ally is in a fight (hit or not)
-  const airTarget = target.unit && UNIT_STATS[target.unit.unit].flying ? target.unit.unit : undefined;
+  const airTarget = category === "air" ? target.unit?.unit : undefined;
   if (hit && airTarget && firesRockets(u.unit)) {
     // Direct rocket hits bypass HP, armor and damage modifiers, even on elite aircraft.
     target.ref.hp = 0;
@@ -1064,15 +1156,9 @@ function attack(g: GameState, u: UnitState, target: Target) {
     const dh = (groundHeight(g, u.x, u.y) - groundHeight(g, target.x, target.y)) * mods.highGroundMult;
     const mult = Math.max(HIGH_GROUND_MIN, Math.min(HIGH_GROUND_MAX, 1 + dh * HIGH_GROUND_GAIN));
     const dr = target.owner >= 0 ? playerBonus(g, target.owner).armor : 0; // defender's Armor upgrade → damage-reduction fraction
-    // weapon-vs-class effectiveness: MG bullets struggle against armor and aircraft.
-    let cls = 1;
-    if (target.unit) {
-      const tt = UNIT_STATS[target.unit.unit];
-      const isTank = (tt.family ?? target.unit.unit) === "tank", isAir = !!tt.flying;
-      if (stats.mg) cls = isAir ? 0.1 : isTank ? 0.25 : 1;   // very ineffective vs planes, ineffective vs tanks
-      else if (stats.antiTank && isTank) cls = 2;
-    }
-    target.ref.hp -= Math.max(1, dmg * mult * cls * (1 - dr)); // Armor % reduces damage taken, never below 1
+    // Keep fractional damage. A one-point floor would let rapid-fire
+    // guns bypass the armor weakness and the defender's upgrades.
+    target.ref.hp -= dmg * mult * matchup * (1 - dr);
   }
   if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, airTarget, tid: target.unit?.id }); // cosmetic, capped
 }
@@ -1141,6 +1227,7 @@ export function step(g: GameState) {
   // two units stack. Updated incrementally as each unit moves, so the order is consistent.
   buildOcc(g);
   separate(g); // push apart anything still overlapping (spawns, ultimate pulls, elites that just scaled up)
+  beginDetours(g);
   flowComputes = 0; // per-tick budget for new dynamic flow fields
   // morale: decay recent losses + booster, then recompute (used by decide() this tick)
   for (const p of g.players) {

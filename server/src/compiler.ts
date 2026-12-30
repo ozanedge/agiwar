@@ -1,7 +1,7 @@
 import { askJSON, bedrockEnabled } from "./bedrock.js";
 import type { BehaviorSpec, Camp } from "../../shared/types.js";
 import { SPEC_SCHEMA_HINT, clampSpec, stubCompile, stubMix } from "../../shared/spec.js";
-import { trainableFor, UNIT_STATS, type UnitType, type Faction } from "../../shared/units.js";
+import { trainableFor, roleName, UNIT_STATS, type UnitType, type Faction } from "../../shared/units.js";
 
 // pull a clean unit mix (weights over the faction's trainable types) out of whatever the LLM returned
 function parseMix(raw: any, trainable: UnitType[]): Partial<Record<UnitType, number>> | null {
@@ -36,7 +36,7 @@ export async function compilePolicies(camps: Pick<Camp, "id" | "prompt">[], fact
   const trainable = trainableFor(faction);
   let answer: Record<string, unknown> = {};
   if (bedrockEnabled()) {
-    const roster = trainable.map(u => [u, UNIT_STATS[u].label]);
+    const roster = trainable.map(u => [u, UNIT_STATS[u].label, roleName(u)]);
     const orders = Object.fromEntries(camps.map(c => [c.id, c.prompt.slice(-1400)]));
     try {
       answer = await askJSON(SYSTEM, JSON.stringify({ roster, orders }), camps.length === 1 ? 300 : 1024);

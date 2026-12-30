@@ -8,7 +8,19 @@ Open **Operations** with M. Choose a facility or bridge to focus the camera or g
 
 A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. The camera follows a confirmed raid through the bomb drop or interception. Pan or zoom to take control immediately. Enemy radar, rockets and other air defenses can intercept the bomber. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
 
+## Unit matchups
+
+Click a unit to see its role, target class and damage against each class. The forge previews the role of your faction’s summon.
+
+- Anti-infantry weapons deal **2×** base damage to infantry and swarms. Anti-armor weapons deal **1.6×** to vehicles, mechs, turrets, sites and HQs.
+- Only air defenses can attack aircraft. Direct rocket and missile hits always bring them down. Other anti-air weapons use the multiplier shown in the inspector.
+- Specialists cover two classes with reduced multipliers. Off-role ground fire deals **0.1×** damage. Unarmed scouts provide vision.
+- Protect powerful guns behind tougher escorts. A Railgun Walker has 36 HP before bonuses, a Medium Tank has 160 and a Mammoth Tank has 240. Units prioritize aircraft they can hit, then targets they counter within range.
+- Both factions start with a 70/30 split of the attack budget between infantry and rocket troops. Ask for “rocket troops” in Orders to train more.
+
 ## Battlefield controls
+
+Ground troops and hovering aircraft automatically look for a way around a blocked approach. They can back out of a pocket, pass an ally, then resume the original order. When a lane is completely sealed, units wait and try again. Fixed-wing aircraft keep their banking and separation behavior.
 
 - **Right-click the battlefield** or press and hold on a touchscreen for orders. Choose a 30-second rally or build a turret near HQ. Right-click a unit to inspect it, or select a facility, bridge or HQ for orders specific to that location. The menu shows costs before you commit. Escape or a click outside dismisses it.
 
