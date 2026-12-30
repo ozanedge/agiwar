@@ -1,3 +1,4 @@
+import {atmosphere} from "./atmosphere";
 import {burst,round} from "./ordnance";
 import {drawRaid,preloadBomber,altitude} from "./airraid";
 import {bridge,type Flight,type Point} from "../../../shared/front";
@@ -69,6 +70,7 @@ export function warFX(stage:HTMLElement){
       c.fillStyle=light;c.fillRect(x-r,y-r,2*r,2*r);
     };
     c.save();
+    if(!tactical)atmosphere(c,s,time,z,w,h,project,bloom);
     if(night>0){
       if(tactical){c.fillStyle="rgba(4,14,48,"+(.18*night)+")";c.fillRect(0,0,w,h);}
       for(const a of [...s.bases,...s.outposts])if(a.owner>=0){
@@ -86,7 +88,9 @@ export function warFX(stage:HTMLElement){
     }
     for(let i=0;i<3;i++){
       const [x,y]=project(bridge(i)),down=s.front.bridges[i];
+      if(!tactical&&i===2)continue;
       if(i===2){ellipse(x,y,46*z,20*z,"#9ac9c326");continue;}
+      if(tactical){
       c.save();c.translate(x,y);c.transform(-4.5*z,2.25*z,4.5*z,2.25*z,0,0);
       c.fillStyle="#060c12cc";c.fillRect(-15,-12,30,24);
       for(let k=-15;k<15;k+=2){
@@ -105,6 +109,7 @@ export function warFX(stage:HTMLElement){
         }
       }
       c.restore();
+      }
       if(down){c.fillStyle=red;c.textAlign="center";c.font="bold 13px monospace";c.fillText("REPAIR "+Math.ceil(down/10)+"s",x,y-32*z);}
     }
     for(const a of marks){

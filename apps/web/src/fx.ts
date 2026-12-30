@@ -114,7 +114,8 @@ function buildTextures() {
         const dx = (x + 0.5) / s * 2 - 1, dy = (y + 0.5) / s * 2 - 1, r = Math.hypot(dx, dy);
         const f = n(x / 9, y / 9) * 0.7 + n(x / 3, y / 3) * 0.3;
         const a = Math.max(0, Math.min(1, (1 - r) * 1.6 + (f - 0.5) * 1.2)) * (0.55 + 0.45 * f);
-        const o = (y * s + x) * 4; img.data[o] = 22; img.data[o + 1] = 18; img.data[o + 2] = 14; img.data[o + 3] = a * 235;
+        const o = (y * s + x) * 4; const lip=Math.max(0,1-Math.abs(r+.21*(f-.5)-.51)*12)*(.6-dy)*99;
+        img.data[o] = 20+lip; img.data[o + 1] = 16+lip*.79; img.data[o + 2] = 14+lip*.56; img.data[o + 3] = a * 235;
       }
       ctx.putImageData(img, 0, 0);
     }),
@@ -173,7 +174,7 @@ export class Fx {
 
   part(o: PartOpts): Part | null {
     // Reserve space for impacts and muzzle flashes during prolonged volleys.
-    if (this.parts.length >= MAX_PARTS || (this.parts.length >= MAX_PARTS-240 && o.layer==="smoke")) return null;
+    if (this.parts.length >= MAX_PARTS || (o.layer==="ground"&&this.ground.children.length>=460) || (this.parts.length >= MAX_PARTS-240 && o.layer==="smoke")) return null;
     const layer = o.layer ?? "glow";
     const s = this.pool[layer].pop() ?? new Sprite();
     s.texture = o.tex; s.anchor.set(o.tex === this.T.muzzle ? 0 : 0.5, 0.5); s.visible = true;
@@ -221,7 +222,7 @@ export class Fx {
       while (e.next <= now) {
         const strength = e.kind === "burn" ? 1 - k * 0.7 : 0.4 * (1 - k);
         if (e.kind === "burn" && Math.random() < 1 - k * 0.6) this.flame(e.x + rand(-4, 4) * e.size, e.y + rand(-2, 2) * e.size, e.size * 1.3 * (0.5 + strength * 0.5));
-        this.smokePuff(e.x + rand(-2, 2) * e.size, e.y, e.size * (0.8 + 0.6 * strength), { z: 4 * e.size, vz: rand(14, 26) * e.size, life: rand(2600, 4200), dark: true, a: 0.42 * (0.4 + strength) });
+        this.smokePuff(e.x + rand(-2, 2) * e.size, e.y, e.size * (0.8 + 0.6 * strength), { z: 4 * e.size, vx: -15+5*Math.sin(now*.002), vy:-4, vz: rand(14, 26) * e.size, life: rand(2600, 4200), dark: true, a: 0.42 * (0.4 + strength) });
         e.next += e.kind === "burn" ? 45 / Math.max(0.6, e.size) : 160;
       }
     }
@@ -266,7 +267,7 @@ export class Fx {
     }
     for (let i = 0; i < 3; i++) this.smokePuff(x + rand(-3, 3) * size, y + rand(-1, 1) * size, size * 0.8, { color: RAMP.dust, vz: rand(6, 14), life: rand(900, 1500), a: 0.45 });
   }
-  scorch(x: number, y: number, r: number, life = 26000) {
+  scorch(x: number, y: number, r: number, life = 62000) {
     if (this.scorches.length > 140) { this.scorches[0].s.destroy(); this.scorches.shift(); }
     const s = new Sprite(this.T.scorch); s.anchor.set(0.5); s.position.set(x, y); s.rotation = 0;
     s.scale.set((r * 2) / 64, (r * 2) / 64 * 0.5); s.alpha = 0.7;
@@ -324,7 +325,7 @@ export class Fx {
         }
       }
       if (o.dirt !== false) this.dirt(x, y, Math.min(2.2, size), Math.round(4 + size * 4));
-      if (o.scorch !== false) this.scorch(x, y, 9 * size);
+      if (o.scorch !== false) this.scorch(x, y, 14 * size);
     }
   }
   /** Muzzle flash pointing along `dir` (screen radians). */

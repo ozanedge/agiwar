@@ -3,6 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="preload" as="image" href="/units/alpine.webp" />
+    <link rel="preload" as="image" href="/units/valley.webp" />
     <title>AGIWAR {{release}} — autonomous battle command</title>
     <style>
       :root {
@@ -277,9 +279,17 @@
         <span class="tbl">⚑ Morale</span>
         <div class="mbar"><i id="mfill"></i></div>
         <span id="mpct" class="sub"></span>
+        <button id="credits" title="Open budget" aria-label="Credits and budget"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></svg><b id="balance">—</b></button>
         <button id="view-mode" title="Switch to a lightweight live map without leaving the match">Tactical view</button>
+        <button id="cinema" aria-label="Immersive view" title="Immersive view (I)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h6m6 0h6v5M3 15v5h6m6 0h6v-5"/></svg></button>
       </div>
-      <div id="left">
+      <button id="restore-hud" hidden>Show controls · I</button>
+      <nav id="dock" aria-label="Command dock">
+        <button data-opens="controls" accesskey="o" title="Orders and generals (O)"><svg viewBox="0 0 24 24"><path d="m4 12 16-8-6 17-3-7zM11 14l9-10"/></svg>Orders</button>
+        <button data-opens="left" accesskey="b" title="Budget and upgrades (B)"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16v-5h3v5m3 0V4h3v12m3 0V8h3v8"/></svg>Budget</button>
+        <button data-opens="right" accesskey="a" title="Artifacts and forge (A)"><svg viewBox="0 0 24 24"><path d="m12 2 9 9-9 11-9-11zM3 11h18M12 2l-3 9 3 11 3-11z"/></svg>Artifacts</button>
+      </nav>
+      <div id="left" hidden>
         <div id="econ">⛃ —</div>
         <div class="lscroll">
           <h4>Budget flow</h4>
@@ -296,8 +306,8 @@
         <div id="readout" class="panel-overlay">hover a unit to inspect it</div>
         <div id="endscreen"></div>
       </div>
-      <div id="controls"></div>
-      <div id="right">
+      <div id="controls" hidden></div>
+      <div id="right" hidden>
         <h4>Artifacts</h4>
         <div id="inv-grid"></div>
         <h4 style="margin-top:4px">Forge Ultimate</h4>

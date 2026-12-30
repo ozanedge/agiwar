@@ -44,7 +44,7 @@ test('invite gate protects client, engine, matches and assets',async()=>{
   assert.equal((await visit('/play')).status,303);
   assert.equal((await visit('/join','{}')).status,401);
   const c=await login('solo');
-  for(const path of ['/battle.js','/units/tank.json','/units/tank-0.webp','/units/strike.webp']) {
+  for(const path of ['/battle.js','/units/tank.json','/units/tank-0.webp','/units/strike.webp','/units/alpine.webp','/units/valley.webp','/units/crossing.webp']) {
     assert.equal((await visit(path)).status,401);
     assert.equal((await visit(path,null,c+'1')).status,401);
     assert.equal((await visit(path,null,c)).status,200);
