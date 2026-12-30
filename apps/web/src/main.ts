@@ -2,7 +2,7 @@ import { riverFlash, structuralDamage, treadTexture } from "./battle";
 import { loadArt, valley } from "./landscape";
 import { monuments, riverDecks } from "./scenery";
 import { drawRadar } from "./radar";
-import { WEAPONS, weaponOf, duration, type WClass, type Weapon } from "./weapons";
+import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
@@ -11,7 +11,7 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Assets, Container, Graphics, Rectangle, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { UNIT_STATS, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
 import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
 import { ARTIFACTS, ULTIMATES, ultimateFor } from "../../../shared/ultimates.js";
@@ -323,7 +323,7 @@ function connect() {
       updateHud(msg); updateInventory(msg);
       try { ops.receive(msg); } catch (e) { console.error("Operations display unavailable",e); }
       if (tactical.canvas.hidden) {
-        try { render(msg); spawnShots(msg); spawnUfx(msg); }
+        try { render(msg, true); spawnUfx(msg); }
         catch(error) { graphicsFailure(error,2); }
       }
     }
@@ -584,6 +584,7 @@ function drawUfx(s: StateMsg, now: number) {
 function sendCmd(cmd: unknown) { engine?.postMessage(cmd); }
 
 interface Proj {
+  downed?: {death: StateMsg["deaths"][number]; view?: UnitView};
   w: Weapon; wc: WClass; ax: number; ay: number; bx: number; by: number; t0: number; travel: number; hit: boolean; seed: number;
   ox: number; oy: number; mox: number; moy: number; baked: boolean; sc: number; air: number; arc: number; tid?: number; homing?: boolean;
   head?: Sprite; glowS?: Sprite; lastX?:number; lastY?:number; fired?: boolean; lastPuff?: number; hx?: number; hy?: number; mh?: number; lastT?: number;
@@ -595,7 +596,7 @@ const famOf = (t: string): string => (UNIT_STATS as Record<string, { family?: st
 // slower → shorter nose + wide, shallow-swept wings. 0 = wide/blunt, 1 = sharp/pointed.
 const planeSharp = (t: string): number => {
   const me = (UNIT_STATS as Record<string, { moveEvery?: number }>)[t]?.moveEvery ?? 2;
-  return Math.max(0, Math.min(1, 2 - me)); // moveEvery 1 → 1.0 (sharp dagger), ≥2 → 0 (wide body)
+  return Math.max(0, Math.min(1, 2 - me * 2)); // moveEvery 0.5 → sharp dagger, ≥1 → wide body
 };
 const planeSpan = (sh: number): number => 9.5 - 6.5 * sh;  // wingtip half-span: 9.5 (wide-body, slow) → 3.0 (fast)
 const planeTipX = (sh: number): number => -5.5 - 4.5 * sh; // wingtip sweep: near-straight (slow) → hard-swept back (fast)
@@ -614,18 +615,16 @@ const ITC_WINGTIP = { x: (100 - 152) * ITC_S, y: (180 - 100) * ITC_S }; // outer
 // muzzle reach per FAMILY, in art-local forward (+x) units = where the barrel/nozzle tip sits relative
 // to the unit centre. Scaled by footprint × the unit's render scale, then projected so shots leave the nozzle.
 const MUZZLE: Record<string, number> = { gunner: 11, humvee: 12.5, tank: 25, turret: 18, jet: 13, gunship: 10, drone: 4, mech: 9, walker: 22, tesla: 0, swarmling: 6, orb: 0 };
-// extra screen-up per flying FAMILY so their fire leaves the aircraft at altitude.
-const FLY_LIFT: Record<string, number> = { jet: 16, gunship: 13, drone: 12, orb: 14 };
 const TAU = Math.PI * 2;
 // ---- DEATH FX: vehicles explode with shrapnel; gunners fall over (handled in reconcileUnits) ----
 const DEATH_BLAST_SCALE: Record<string, number> = { tank: 2.4, turret: 2.1, humvee: 1.6, drone: 1.1, jet: 1.5, gunship: 2.0, mech: 2.0, walker: 1.7, tesla: 1.3, swarmling: 0.9, orb: 1.8 };
 let blastGeneration=0;
-function spawnDeathBlast(gx: number, gy: number, kind: string, uscale = 1, vsx = 0, vsy = 0) {
+function spawnDeathBlast(gx: number, gy: number, kind: UnitType, uscale = 1, vsx = 0, vsy = 0) {
   const s = latestState; if (!s) return;
   const fam = famOf(kind), S = (DEATH_BLAST_SCALE[fam] ?? 1.4) * (0.6 + 0.4 * uscale);
-  const flying = !!(UNIT_STATS as Record<string, { flying?: boolean }>)[kind]?.flying;
-  const x = isoX(gx, gy) + vsx * 0.08, y = isoY(gx, gy) - elevAt(gx, gy, s.seed, s.gridW, s.gridH) - 3 + vsy * 0.08;
-  const z = flying ? (FLY_LIFT[fam] ?? 14) * uscale : 0;
+  const z = flightHeight(kind), flying = z > 0;
+  const x = isoX(gx, gy) + (flying ? 0 : vsx * 0.08);
+  const y = isoY(gx, gy) - elevAt(gx, gy, s.seed, s.gridW, s.gridH) + (flying ? -6 : vsy * 0.08 - 3);
   // Do not spend the particle budget on casualties outside the camera.
   const sx=world.x+x*cam.scale,sy=world.y+(y-z)*cam.scale,pad=220*cam.scale;
   if(sx< -pad||sx>app.screen.width+pad||sy< -pad||sy>app.screen.height+pad)return;
@@ -636,7 +635,7 @@ function spawnDeathBlast(gx: number, gy: number, kind: string, uscale = 1, vsx =
   const n = fam === "tank" || fam === "mech" || fam === "walker" || fam === "turret" ? 2 : fam === "gunship" || fam === "orb" ? 1 : 0;
   for (let k = 0; k < n; k++) setTimeout(() => generation===blastGeneration && fx.explosion(x + (Math.random() - 0.5) * S * 9, y + (Math.random() - 0.5) * S * 4, size * 0.55, { air: flying, z, scorch: false, dirt: false }), 160 + k * 210 + Math.random() * 120);
   if (!flying) fx.scorch(x, y, 11 * S, 40000);
-  spawnDebris(gx, gy, kind, uscale, S, vsx, vsy); // physics shrapnel: chunky metal + embers flung with gravity/tumble
+  spawnDebris(gx, gy, z, S, vsx, vsy); // physics shrapnel: chunky metal + embers flung with gravity/tumble
 }
 
 // ---- PHYSICS DEBRIS: shards + embers flung on death, integrated per-frame with gravity, drag, tumble, ground bounce ----
@@ -647,12 +646,10 @@ const debris: Shard[] = [];
 const SHARD_COLS = [0x5a5d61, 0x45484c, 0x34373a, 0x2a2c2f]; // charred steel
 const DEBRIS_TIMESCALE = 0.4; // <1 = slow-motion debris (arcs, fall, tumble all drift through the air slower)
 const FIRE_MS = 3000;         // shrapnel is ablaze for this long, then cools to bare metal
-function spawnDebris(gx: number, gy: number, kind: string, uscale: number, S: number, vsx = 0, vsy = 0) {
+function spawnDebris(gx: number, gy: number, z0: number, S: number, vsx = 0, vsy = 0) {
   const s = latestState;
   if (!s || debris.length > 380) return;
-  const fam = famOf(kind);
   const cx = isoX(gx, gy), cy = isoY(gx, gy) - elevAt(gx, gy, s.seed, s.gridW, s.gridH) - 6;
-  const z0 = (FLY_LIFT[fam] ?? 0) * uscale; // aircraft burst apart in mid-air, then rain down
   const iv = 1.0; // shards fully carry the unit's own velocity (launched from its moving reference frame)
   const now = performance.now();
   const metal = Math.min(16, Math.round(5 + S * 4));
@@ -702,14 +699,9 @@ function drawDebris(now: number, dtMs: number) {
   }
 }
 
-// flying targets are struck at altitude, not at their ground point
-function targetLift(u: StateMsg["units"][number] | undefined): number {
-  if (!u || !(UNIT_STATS as Record<string, { flying?: boolean }>)[u.unit]?.flying) return 0;
-  return unitDims(u).lift * (u.scale ?? 1);
-}
 function spawnShots(s: StateMsg) {
   const now = performance.now();
-  const byId = new Map(s.units.map((u) => [u.id, u]));
+  const intercepts = new Map<number, Proj>();
   for (const sh of s.shots ?? []) {
     if (projectiles.length > 320) break;
     // Skip effects only when the entire flight is outside the view.
@@ -733,7 +725,7 @@ function spawnShots(s: StateMsg) {
     // muzzle offset: baked sprites carry the exact 3D muzzle anchor; legacy art uses the per-family reach
     const heading = Math.atan2(sh.by - sh.ay, sh.bx - sh.ax) + Math.PI / 4;
     const mLen = (MUZZLE[fam] ?? 0) * (FOOT[fam]?.x ?? 1) * (sh.scale ?? 1);
-    const fly = (FLY_LIFT[fam] ?? 0) * (sh.scale ?? 1);
+    const fly = flightHeight(sh.kind);
     let mox = Math.cos(heading) * mLen, moy = Math.sin(heading) * mLen * 0.62 - fly;
     const bm = sheets.get(sh.kind)?.j.meta?.muzzle;
     if (bm) {
@@ -741,23 +733,42 @@ function spawnShots(s: StateMsg) {
       const p = projModel(bm[0], bm[1], bm[2], Math.atan2(sh.by - sh.ay, sh.bx - sh.ax), sc);
       mox = p.x * hs * 1.14; moy = (p.y * 1.14 - lift) * hs;
     }
-    const air = targetLift(sh.tid != null ? byId.get(sh.tid) : undefined);
+    const air = flightHeight(sh.airTarget);
+    const intercept = air > 0 && isRocketWeapon(wc);
     const sc = Math.min(2.2, sh.scale ?? 1);
     const travel = duration(w,cells);
     const lob = wc === "artillery" || wc === "mlrs" ? w.arc * (0.5 + Math.min(1, cells / 50)) : w.arc;
-    for (let b = 0; b < w.burst; b++) {
-      const a = Math.random() * TAU, r = (sh.hit ? 0 : 7 + Math.random() * 8) + w.spread * Math.random() * (b ? 1 : 0.3);
-      projectiles.push({
+    // The server already resolved the hit. Animate one round to the exact
+    // intercept point, even when the aircraft is gone from the live snapshot.
+    for (let b = 0; b < (intercept ? 1 : w.burst); b++) {
+      const a = Math.random() * TAU;
+      const spread = w.spread * Math.random() * (b ? 1 : 0.3);
+      const r = sh.hit ? (intercept ? 0 : spread) : 7 + Math.random() * 8 + spread;
+      const round: Proj = {
         w, wc, ax: sh.ax, ay: sh.ay, bx: sh.bx, by: sh.by, t0: now + b * w.gap, travel: travel * (1 + (b ? Math.random() * 0.08 : 0)), hit: sh.hit, seed: Math.random() * TAU,
         ox: Math.cos(a) * r, oy: Math.sin(a) * r * 0.6, mox, moy, baked: !!bm, sc, air, arc: lob, tid: sh.tid,
-        homing: wc === "missile" && sh.hit && sh.tid != null,
-      });
+        homing: !air && wc === "missile" && sh.hit && sh.tid != null,
+      };
+      projectiles.push(round);
+      if (intercept && sh.hit && sh.tid != null) intercepts.set(sh.tid, round);
     }
   }
+  return intercepts;
 }
-function releaseProj(p: Proj) { if (p.head) fx.give(p.head); if (p.glowS) fx.give(p.glowS); p.head = p.glowS = undefined; }
+function releaseProj(p: Proj) {
+  p.downed?.view?.holder.destroy({children:true,context:true,style:true});
+  if (p.head) fx.give(p.head);
+  if (p.glowS) fx.give(p.glowS);
+  p.head = p.glowS = undefined;
+}
 // the round arrives: explosive weapons blow up, bullets spark off armor or kick up dirt
 function impact(p: Proj, x: number, y: number) {
+  if (p.downed) {
+    const {death:d, view} = p.downed;
+    spawnDeathBlast(d.x, d.y, d.kind, d.scale, view?.vsx, view?.vsy);
+    return;
+  }
+  if (p.air && !p.hit) return; // missed shots pass overhead
   const w = p.w, air = p.hit && p.air > 0;
   if (w.boom > 0) {
     if(!air&&w.boom>.6){
@@ -774,7 +785,7 @@ function impact(p: Proj, x: number, y: number) {
 function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number, StateMsg["units"][number]> | null): boolean {
   const w = p.w, el = now - p.t0;
   const sx = isoX(p.ax, p.ay) + p.mox, sy = isoY(p.ax, p.ay) - elevAt(p.ax, p.ay, s.seed, s.gridW, s.gridH) - (p.baked ? 0 : 9) + p.moy;
-  const ex = isoX(p.bx, p.by) + p.ox, ey = isoY(p.bx, p.by) - elevAt(p.bx, p.by, s.seed, s.gridW, s.gridH) - 6 + p.oy - (p.hit ? p.air : 0);
+  const ex = isoX(p.bx, p.by) + p.ox, ey = isoY(p.bx, p.by) - elevAt(p.bx, p.by, s.seed, s.gridW, s.gridH) - 6 + p.oy - p.air - (p.air && !p.hit ? 35 : 0);
   if (!p.fired) { // muzzle flash (+ the beam itself for instant energy weapons)
     p.fired = true;
     const dir = Math.atan2(ey - sy, ex - sx);
@@ -792,7 +803,7 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
 
   if (p.homing) { // homing missile: steers toward the target's LIVE position, smoke trail, detonates on contact
     const tu = p.tid != null ? unitById?.get(p.tid) : undefined;
-    const tgt = tu ? { x: isoX(tu.x, tu.y), y: isoY(tu.x, tu.y) - elevAt(tu.x, tu.y, s.seed, s.gridW, s.gridH) - 6 - targetLift(tu) } : { x: ex, y: ey };
+    const tgt = tu ? { x: isoX(tu.x, tu.y), y: isoY(tu.x, tu.y) - elevAt(tu.x, tu.y, s.seed, s.gridW, s.gridH) - 6 - flightHeight(tu.unit) } : { x: ex, y: ey };
     if (p.hx == null) { p.hx = sx; p.hy = sy; p.mh = Math.atan2(tgt.y - sy, tgt.x - sx) + (Math.random() - 0.5) * 1.2; p.lastT = now; }
     const dt = Math.min(64, now - (p.lastT ?? now)); p.lastT = now;
     let diff = Math.atan2(tgt.y - p.hy!, tgt.x - p.hx!) - p.mh!;
@@ -821,10 +832,16 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
 
   // ballistic: tracer bullets, shells, rockets, artillery
   const t = Math.min(1, el / p.travel);
+  if (p.downed?.view) {
+    const v = p.downed.view;
+    v.gx = v.pgx + (p.bx - v.pgx) * t;
+    v.gy = v.pgy + (p.by - v.pgy) * t;
+    placeHolder(v, s);
+  }
   const cx = sx + (ex - sx) * t, cy = sy + (ey - sy) * t - Math.sin(t * Math.PI) * p.arc;
   const ang = Math.atan2((ey - sy) - Math.cos(t * Math.PI) * Math.PI * p.arc, ex - sx);
   if (t >= 1) { impact(p, ex, ey); return true; }
-  if (p.wc === "rocket" || p.wc === "mlrs" || p.wc === "missile") drawRocketHead(p, cx, cy, ang, now);
+  if (isRocketWeapon(p.wc)) drawRocketHead(p, cx, cy, ang, now);
   else {
     const shell=w.boom>0;
     const width=Math.max(w.width*p.sc,1.65/cam.scale);
@@ -1307,7 +1324,7 @@ function syncInvest(s: StateMsg) {
 }
 
 // ---- rendering ----
-function render(s: StateMsg) {
+function render(s: StateMsg, firing = false) {
   if (terrainKey !== `${s.seed}:${s.gridW}:${s.gridH}`) {
     resetFog(s.seed, s.gridW, s.gridH);
     for (const e of unitViews.values()) e.holder.destroy({ children: true, context: true, style: true }); // new match → drop stale holders
@@ -1332,7 +1349,7 @@ function render(s: StateMsg) {
   }
   for (const d of s.drops ?? []) addT(makeDrop(d, s));
   for (const b of s.bases) { addT(makeAirstrip(b, s)); addT(landmark?.(b,s,isoX(b.x,b.y),isoY(b.x,b.y)-elevAt(b.x,b.y,s.seed,s.gridW,s.gridH),cam.scale)??makeBase(b,s)); }
-  reconcileUnits(s); // create/update/remove persistent unit holders; the ticker glides them
+  reconcileUnits(s, firing ? spawnShots(s) : undefined); // create/update/remove persistent unit holders; the ticker glides them
 }
 
 function updateHud(s:StateMsg) {
@@ -2102,9 +2119,6 @@ function drawSilhouette(g: Graphics, type: UnitType, side: number, t: number) {
   }
 }
 const UNIT_HEIGHT: Record<string, number> = { tank: 11, turret: 14, humvee: 9, gunner: 11, drone: 3, jet: 5, gunship: 8, mech: 13, walker: 12, tesla: 10, swarmling: 4, orb: 8 };
-// hover lift per family (flyers float well above ground); ground units sit near 2.
-const UNIT_LIFT: Record<string, number> = { drone: 14, jet: 18, gunship: 15, orb: 14 };
-
 // per-FAMILY dimensions (footprint scale, ring radius, hover lift, z-stack height), then everything
 // is multiplied by the unit's render scale (u.scale) so elites visibly tower / swarms read as small.
 const FOOT: Record<string, { x: number; y: number }> = { tank: { x: 1.6, y: 1.55 }, humvee: { x: 1.5, y: 1.48 } };
@@ -2118,7 +2132,8 @@ function unitDims(u: StateMsg["units"][number]) {
   const fp = { x: fp0.x * sc * jetScale, y: fp0.y * sc * jetScale };
   const rad = Math.round((fam === "tank" || fam === "turret" ? 10 : 8) * (fp.x + fp.y) / 2);
   const H = (fam === "jet" || fam === "gunship") ? 1 : (UNIT_HEIGHT[fam] ?? 8); // all aircraft render flat — no z-stack slab under the body
-  const lift = (isHoverTank(u.unit) ? 6 : (UNIT_LIFT[fam] ?? 2)) * sc; // Nod tanks hover above the ground
+  // The holder scales its children again, so convert world altitude to local space.
+  const lift = flightHeight(u.unit) / sc || (isHoverTank(u.unit) ? 6 : 2) * sc;
   return { fp, rad, lift, H, sc };
 }
 const UNIT_LN = { color: 0x05080b, width: 1, alpha: 0.55 };
@@ -2147,10 +2162,11 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
   if(baked&&!UNIT_STATS[u.unit].flying){
     g.ellipse(5*Math.cos(s.tick*Math.PI/900),4,rad*1.18,rad*.54).fill({color:0x071011,alpha:.34});
   }
-  g.ellipse(0,1,rad+6,(rad+6)*.5).fill({color:glow,alpha:selected?.24:.09});
+  const air = UNIT_STATS[u.unit].flying;
+  if (!air || selected) g.ellipse(0,1,rad+6,(rad+6)*.5).fill({color:glow,alpha:selected?.24:.09});
   if(selected)g.ellipse(0,1,rad+8,(rad+8)*.5).stroke({color:glow,width:1.25,alpha:.92});
-  // ULTIMATE units: a bright PURPLE ring around the outside (both armies)
-  if (ult) {
+  // Ground elites have a ring. Aircraft carry a small violet marker above the wings.
+  if (ult && !air) {
     const PR = 0xc24bff, pulse = 0.5 + 0.5 * Math.sin(s.tick / 5), rr = rad + 14 + 2 * pulse;
     g.ellipse(0, 1, rr + 3, (rr + 3) * 0.5).fill({ color: PR, alpha: 0.1 + 0.08 * pulse }); // soft halo
     g.ellipse(0, 1, rr, rr * 0.5).stroke({ color: PR, width: 2.8, alpha: 0.95 }); // crisp bright ring
@@ -2161,12 +2177,17 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
 function drawUnitTop(g: Graphics, u: StateMsg["units"][number], s: StateMsg) {
   g.clear();
   const { rad, lift, H, sc } = unitDims(u);
-  const topY = lift + H * 1.3 * sc + rad * 0.4;
+  const air = UNIT_STATS[u.unit].flying;
+  const topY = lift + (air ? 21 * sc : H * 1.3 * sc + rad * 0.4);
   const frac=Math.min(1,Math.max(0,u.hp/u.maxHp));
   const team=u.owner===s.you?GLOW_OWN:GLOW_ENEMY;
   const inspect=pinned?.id===u.id||hovered?.id===u.id;
   if(frac<.99||inspect||u.scale!=null){
     const size=Math.min(17,Math.max(9,rad*.88));
+    if (air && u.scale != null) {
+      const x = -size - 4, y = -topY - 4;
+      g.poly([x,y-2.5,x+2.5,y,x,y+2.5,x-2.5,y]).fill(0xd698ff).stroke({color:0x261442,width:.9});
+    }
     g.roundRect(-size-1,-topY-6,size*2+2,4,1.3).fill({color:0x05080b,alpha:.83});
     g.rect(-size,-topY-5,size*2*frac,2).fill(frac<.32?0xffb637:team);
   }
@@ -2260,8 +2281,8 @@ function spriteArt(u: StateMsg["units"][number], s: StateMsg, sh: UnitSheet): Sp
   const k = sc * 1.14 / sh.j.res; // legacy art scaled by unit scale twice (footprint × holder) — keep the same on-screen size
   let shadowSpr: Sprite | null = null;
   if (sh.shadow) { // flyers: baked ground shadow, offset along the key light by altitude
-    shadowSpr = new Sprite(sh.shadow[sheetDir(sh, u)]); shadowSpr.anchor.set(sh.j.ax, sh.j.ay); shadowSpr.scale.set(k * (sh.j.w / (sh.j.sw ?? sh.j.w))); shadowSpr.alpha = 0.85;
-    shadowSpr.position.set(lift * 0.55, lift * 0.3); cont.addChild(shadowSpr);
+    shadowSpr = new Sprite(sh.shadow[sheetDir(sh, u)]); shadowSpr.anchor.set(sh.j.ax, sh.j.ay); shadowSpr.scale.set(k * (sh.j.w / (sh.j.sw ?? sh.j.w))); shadowSpr.alpha = 0.6;
+    shadowSpr.position.set(lift * 0.22, lift * 0.1); cont.addChild(shadowSpr);
   }
   const spr = new Sprite(sh.tex[sheetDir(sh, u)]); spr.anchor.set(sh.j.ax, sh.j.ay); spr.scale.set(k); spr.tint=u.owner===s.you?0xb2efff:0xffb5ab; spr.y = -lift; cont.addChild(spr);
   let spinner: Graphics | null = null;
@@ -2359,13 +2380,25 @@ function placeHolder(e: UnitView, s: StateMsg) {
   e.holder.zIndex = e.gx + e.gy;
   const sx=world.x+cam.scale*e.holder.x, sy=world.y+cam.scale*e.holder.y;
   const margin=180*cam.scale;
-  e.holder.visible=sx>=-margin && sy>=-margin && sx<=app.screen.width+margin && sy<=app.screen.height+margin;
+  e.holder.visible=sx>=-margin && sy>=-margin && sx<=app.screen.width+margin && sy<=app.screen.height+margin+flightHeight(e.u.unit)*cam.scale;
 }
 
-function reconcileUnits(s: StateMsg) {
+function reconcileUnits(s: StateMsg, intercepts?: Map<number, Proj>) {
   const live = new Set<number>();
   const dyingNow = new Map<number, StateMsg["deaths"][number]>();
-  for (const d of s.deaths ?? []) dyingNow.set(d.id, d);
+  for (const d of s.deaths ?? []) {
+    const incoming = intercepts?.get(d.id);
+    if (!incoming) { dyingNow.set(d.id, d); continue; }
+    // Only keep the art until impact. Remove the unit immediately from
+    // selection, vision and targeting. Replay seeks release the art too.
+    const view = unitViews.get(d.id);
+    if (view) {
+      view.holder.eventMode = "none";
+      view.pgx = view.gx; view.pgy = view.gy;
+      unitViews.delete(d.id);
+    }
+    incoming.downed = {death:d, view};
+  }
   for (const u of s.units) {
     live.add(u.id);
     let e = unitViews.get(u.id);
@@ -2834,7 +2867,7 @@ const ops=operations(stage,sendCmd,
         for (const c of expScene.removeChildren()) c.destroy();
         if(expRT)app.renderer.render({container:expScene,target:expRT,clear:true});
       }
-      render(s);spawnShots(s);spawnUfx(s);
+      render(s,true);spawnUfx(s);
     }catch(error){graphicsFailure(error,2);}
   });
 setupLighting(document.getElementById("low-flash") as HTMLButtonElement);

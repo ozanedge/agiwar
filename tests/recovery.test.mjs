@@ -112,4 +112,22 @@ test('a solo reload restores a playable army and the same map from a compact che
   const next=b.events.findLast(m=>m.type==="state");
   assert.ok(next.tick>prior.tick);
   assert.ok(next.units.some(u=>prior.units.some(v=>v.id===u.id && (u.x!==v.x || u.y!==v.y))));
+
+  // Existing saves keep their damage and repair progress, without
+  // quartering health again on the next reload.
+  data.version=1;
+  const id=data.game.nextUnitId++;
+  const aircraft={...data.game.units.find(u=>u.owner===0),unit:"gunship",id,
+    maxHp:260,hp:65,_landHp:52,disabledUntil:10000,repairing:true};
+  data.game.units.push(aircraft);
+  const migrated=open(JSON.stringify(data));
+  const findPlane=events=>events.find(m=>m.type==="state").units.find(u=>u.id===id);
+  assert.equal(findPlane(migrated.events).maxHp,65);
+  assert.equal(findPlane(migrated.events).hp,16.25);
+  await migrated.run(5);
+  const updated=migrated.events.findLast(m=>m.type==="checkpoint").value;
+  const checkpoint=JSON.parse(updated);
+  assert.equal(checkpoint.version,2);
+  assert.equal(checkpoint.game.units.find(u=>u.id===id)._landHp,13);
+  assert.equal(findPlane(open(updated).events).maxHp,65);
 });

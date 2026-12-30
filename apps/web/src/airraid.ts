@@ -1,5 +1,6 @@
 import {lowFlash} from "./lighting";
-import {hq,LANES,ROWS,type Flight,type Point} from "../../../shared/front";
+import {flightHeight} from "./weapons";
+import {INTERCEPT_TICKS,hq,LANES,ROWS,type Flight,type Point} from "../../../shared/front";
 import {burst,ordnance,round} from "./ordnance";
 
 type Ctx=CanvasRenderingContext2D;
@@ -7,7 +8,7 @@ type Project=(point:Point)=>[number,number];
 const clamp=(t:number)=>Math.min(1,Math.max(0,t));
 const ease=(v:number)=>{const t=clamp(v);return t*t*(3-2*t);};
 const tau=2*Math.PI;
-export const altitude=106;
+export const altitude=212;
 const cell=384; // 4 x 4 orthographic views, baked by scripts/render-bomber.py
 let sheet:HTMLImageElement|undefined, shadow:HTMLCanvasElement|undefined;
 export function preloadBomber(){
@@ -55,7 +56,10 @@ export function raidCamera(f:Flight,tick:number,project:Project,w:number,h:numbe
   const x=(ax-bx)*(1-approach),y=(ay-by)*(1-approach)-altitude;
   const cx=bx+x*weight,cy=by+y*weight;
   const reveal=f.stopped?0:ease((25-remaining)/10);
-  const zoom=Math.max(.48,Math.min(2.05,w/(320+Math.abs(x)*reveal),h/(225+Math.abs(y)*reveal)));
+  // Fit the faster run on narrow screens too, including the aircraft
+  // above the target while the bombs fall and the camera settles.
+  const extent=2*Math.max(weight,1-weight)*reveal;
+  const zoom=Math.min(2.05,w/(320+Math.abs(x)*extent),h/(225+Math.abs(y)*extent));
   return {x:w*.5-cx*zoom,y:h*.48-cy*zoom,zoom};
 }
 
@@ -268,9 +272,9 @@ export function drawRaid(c:Ctx,f:Flight,tick:number,project:Project,z:number,ink
   if(t>=0)detonation(c,0,f.stopped?-altitude:0,t,f.start+f.owner,f.stopped);
   if(t<0&&f.stopped&&f.battery){
     const [mx,my]=project(f.battery);
-    const a=(mx-tx)/z,b=(my-ty)/z;
-    const chase=clamp(1+t/1.2);
-    countermeasures(c,x,y,Math.atan2(-ay,-ax),chase*1.2);
+    const a=(mx-tx)/z,b=(my-ty)/z-flightHeight(f.battery.unit);
+    const chase=clamp(1+t*10/INTERCEPT_TICKS);
+    countermeasures(c,x,y,Math.atan2(-ay,-ax),chase*INTERCEPT_TICKS/10);
     round(c,a,b,0,-altitude,chase,45,1.95,"ion");
   }else if(t<0){
     designate(c,0,0,-t,ink);

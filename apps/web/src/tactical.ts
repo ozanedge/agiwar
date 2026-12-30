@@ -1,8 +1,8 @@
 import {beamCore,beamEnvelope,lightLevel} from "./lighting";
 import {burst,round} from "./ordnance";
-import {weaponOf,WEAPONS,duration} from "./weapons";
+import {flightHeight,weaponOf,WEAPONS,duration} from "./weapons";
 import type {StateMsg} from "../../../shared/types";
-import {GRID_SCALE, UNIT_STATS} from "../../../shared/units";
+import {isRocketWeapon, GRID_SCALE, UNIT_STATS} from "../../../shared/units";
 import {elevationAt} from "../../../shared/terrain";
 
 // Independent 2D display for a lost WebGL context or a busy GPU. Only the
@@ -55,7 +55,11 @@ export function tacticalMap(stage: HTMLElement) {
       ctx.fillText(base?"HQ":"+",px,py+4);
     }
     for(const u of s.units) {
-      const px=x(u.x,u.y), py=y(u.x,u.y);
+      const lift=flightHeight(u.unit),px=x(u.x,u.y),py=y(u.x,u.y)-lift;
+      if(lift){
+        ctx.fillStyle="#0009";
+        ctx.beginPath();ctx.ellipse(px+lift*.22,py+lift*1.1,7,3,0,0,Math.PI*2);ctx.fill();
+      }
       const stats=UNIT_STATS[u.unit], r=(stats.building?6:4)*(u.scale??1);
       ctx.fillStyle=side(u.owner);
       if(stats.building) ctx.fillRect(px-r,py-r,2*r,2*r);
@@ -80,13 +84,16 @@ export function tacticalMap(stage: HTMLElement) {
       const cells=Math.max(Math.abs(p.bx-p.ax),Math.abs(p.by-p.ay));
       const age=time-start,life=duration(w,cells),t=(age-life)/1000;
       if(t>(w.boom?.94:.13)){flights.splice(i,1);continue;}
-      const ax=x(p.ax,p.ay),ay=y(p.ax,p.ay),bx=x(p.bx,p.by),by=y(p.bx,p.by);
+      const lift=flightHeight(p.airTarget);
+      const ax=x(p.ax,p.ay),ay=y(p.ax,p.ay)-flightHeight(p.kind);
+      const bx=x(p.bx,p.by),by=y(p.bx,p.by)-lift-(lift&&!p.hit?35:0);
       const padding=160*zoom;
       if(left+Math.max(ax,bx)*zoom< -padding||left+Math.min(ax,bx)*zoom>width+padding||
          top+Math.max(ay,by)*zoom< -padding||top+Math.min(ay,by)*zoom>height+padding)continue;
       const scale=Math.max(.78,(p.scale??1));
       if(t>=0){
-        if(w.boom)burst(ctx,bx,by,10*scale*w.boom,t,ax+by);
+        if(lift&&!p.hit)continue;
+        if(w.boom)burst(ctx,bx,by,10*scale*w.boom,t,ax+by,lift>0);
         else if(!w.beam)round(ctx,bx-3,by+2,bx,by,1,0,.6,"shot",false);
       }else if(w.beam){
         const strength=beamEnvelope(age/life)*lightLevel(s.front?.weather.night??0);
@@ -98,7 +105,7 @@ export function tacticalMap(stage: HTMLElement) {
         ctx.strokeStyle="#"+beamCore(kind).toString(16).padStart(6,"0");
         ctx.lineWidth=(w.beamW??1)*.88;ctx.stroke();ctx.restore();
       }else{
-        const motor=kind==="rocket"||kind==="mlrs"||kind==="missile";
+        const motor=isRocketWeapon(kind);
         round(ctx,ax,ay,bx,by,age/life,w.arc,Math.max(.62,w.width*.48)*scale,
           kind==="missile"?"ion":motor?"motor":"shot",motor||w.arc>10);
       }

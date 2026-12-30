@@ -1,6 +1,7 @@
 import type {Outpost, UnitState} from "./types";
 export type Point = { x:number; y:number };
 export const CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
+export const RAID_TICKS = 40, INTERCEPT_TICKS = 6;
 export const LANES = [144, 378];
 export const ROWS = [144, 312, 486, 654];
 export const BRIDGES = [...LANES, 258];
@@ -18,7 +19,7 @@ export const leaders = {
 };
 export type Leader = keyof typeof leaders;
 export type Report = Point & { tick:number; text:string; weight:number };
-export type Flight = Point & { owner:number; start:number; end:number; stopped:boolean; origin:Point; battery?:Point; shell?:boolean };
+export type Flight = Point & { owner:number; start:number; end:number; stopped:boolean; origin:Point; battery?:Point & {unit?:UnitState["unit"]}; shell?:boolean };
 export type Order = {
   title:string; start:number; changed:number; phase:number; focus:number;
   lane:number; route:Point[]; stages:string[]; decoy:Point|null;

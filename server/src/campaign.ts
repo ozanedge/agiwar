@@ -1,6 +1,6 @@
 import type {GameState} from "./sim";
 import type {Point,Intel,Order} from "../../shared/front";
-import {BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
+import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
 import {UNIT_STATS,canTargetAir} from "../../shared/units";
 
@@ -71,7 +71,7 @@ export function strike(g:GameState,p:number,target:number){
   if(g.players[p].resources<BOMB_COST)return "Insufficient funds for aircraft.";
   cmd.nextStrike=g.tick+550;
   g.players[p].resources-=BOMB_COST;
-  g.front.flights.push({owner:p,origin:hq(p),x:a.x,y:a.y,start:g.tick,end:g.tick+80,stopped:false});
+  g.front.flights.push({owner:p,origin:hq(p),x:a.x,y:a.y,start:g.tick,end:g.tick+RAID_TICKS,stopped:false});
   both(g,a,"Air raid inbound · "+a.bonus.label,4);
   return "";
 }
@@ -84,13 +84,13 @@ function ordnance(g:GameState){
         ??g.units.find(u=>u.owner!==flight.owner&&u.hp>0&&canTargetAir(u.unit)&&dist(at,u)<45);
       if(battery){
         flight.stopped=true;
-        flight.battery={x:battery.x,y:battery.y};
+        flight.battery={x:battery.x,y:battery.y,unit:"unit" in battery?battery.unit:undefined};
         // The intercept is already decided. Advance the aircraft at its
         // inbound velocity while the interceptor flies to the rendezvous.
-        const remaining=12/(flight.end-flight.start);
+        const remaining=INTERCEPT_TICKS/(flight.end-flight.start);
         flight.x=at.x+(flight.x-flight.origin.x)*remaining;
         flight.y=at.y+(flight.y-flight.origin.y)*remaining;
-        flight.end=g.tick+12;
+        flight.end=g.tick+INTERCEPT_TICKS;
       }
     }
     if(g.tick!==flight.end)continue;

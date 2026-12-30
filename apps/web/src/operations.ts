@@ -1,3 +1,4 @@
+import {flightHeight} from "./weapons";
 import {raidCamera} from "./airraid";
 import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
@@ -30,7 +31,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p id="op-units"></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
-    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
+    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
@@ -168,11 +169,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const focal=big??s.front.flights[0]??clash.sort((a,b)=>intensity(b)-intensity(a))[0]??siege??vanguard??hq(s.you);
     // Fit both ends of nearby volleys. Hold the framing between cuts so gaps in fire
     // don't pump the zoom. Every subject comes from the player's visible snapshot.
-    const points:Point[]=[focal];
+    const points:(Point & {lift?: number})[]=[focal];
     for(const a of s.shots.slice(0,36)){
-      if(dist(focal,{x:a.bx,y:a.by})<=46)points.push({x:a.ax,y:a.ay},{x:a.bx,y:a.by});
+      if(dist(focal,{x:a.bx,y:a.by})<=46)points.push({x:a.ax,y:a.ay,lift:flightHeight(a.kind)},{x:a.bx,y:a.by,lift:flightHeight(a.airTarget)});
     }
-    const u=points.map(a=>(a.x-a.y)*4.5),v=points.map(a=>(a.x+a.y)*2.25);
+    const u=points.map(a=>(a.x-a.y)*4.5),v=points.map(a=>(a.x+a.y)*2.25-(a.lift??0));
     const left=Math.min(...u),right=Math.max(...u),top=Math.min(...v),bottom=Math.max(...v);
     target={x:(left+right)/18+(top+bottom)/9,y:(top+bottom)/9-(left+right)/18};
     framing=Math.max(.65,Math.min(big?2.08:points.length>1?1.85:1.46,

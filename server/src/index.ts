@@ -114,7 +114,7 @@ const randFaction = (): Faction => FACTIONS[Math.floor(Math.random() * FACTIONS.
 export function checkpoint(room:Room) {
   if (!room.bot || !room.started || room.over) return null;
   const {flow,passGrid,dynFlow,shots,deaths,ufx,...game}=room.game;
-  return {version:1,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
+  return {version:2,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
     advisor:room.advisors[0]?.checkpoint()};
 }
 export type Snapshot = NonNullable<ReturnType<typeof checkpoint>>;
@@ -138,6 +138,17 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
     const old=game.outposts;
     Object.assign(game, saved.game);
     if(!saved.game.front) game.outposts=old;
+    if (saved.version === 1) {
+      // Keep health percentages and in-progress airstrip repairs on old saves.
+      for (const u of game.units) if (UNIT_STATS[u.unit]?.flying) {
+        const maxHp = Math.max(1, Math.round(u.maxHp / 4));
+        const ratio = maxHp / u.maxHp;
+        u.hp *= ratio;
+        u.maxHp = maxHp;
+        const parked = u as typeof u & { _landHp?: number };
+        if (parked._landHp != null) parked._landHp *= ratio;
+      }
+    }
     applyBridges(game);
     link(game);
     chosen.fill(true);
