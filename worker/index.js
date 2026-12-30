@@ -18,7 +18,7 @@ async function authenticated(req, key) {
   const [expiry, mac] = token.split(".");
   return Number(expiry) > Date.now() && verify(key, Uint8Array.from(atob(mac), c=>c.charCodeAt(0)), "invite."+expiry);
 }
-const commands = new Set(["chooseArmyDoctrine","command","setBudget","setTurretBudget","setMix","build","invest",
+const commands = new Set(["front","commander","chooseArmyDoctrine","command","setBudget","setTurretBudget","setMix","build","invest",
   "queueInvest","cancelInvest","captureOutpost","buyBooster","editAdvisor","editPrompt","editFieldGeneral",
   "fieldOrder","cancelFieldOrder","decide","setRally","forgeUltimate"]);
 async function play(db, path, data) {

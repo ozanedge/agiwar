@@ -78,7 +78,7 @@ test('separate browsers pair once, replay identical orders and reach the same ba
   await a('sync',order);
   await a('sync',order);
   await b('sync',{batch:[{type:'chooseArmyDoctrine',id:'balanced',faction:'openai'}],nonce:uuid()});
-  await b('sync',{batch:[{type:'command',text:'build tanks'}],nonce:uuid()});
+  await b('sync',{batch:[{type:'commander',name:'Reyes'},{type:'front',action:'strike',index:6},{type:'command',text:'Distract east, then flank west with tanks and attack HQ'}],nonce:uuid()});
   const {orders}=await a('sync',{heartbeat:true});
   assert.deepEqual(orders,(await b('sync')).orders);
   assert.deepEqual(orders.map(o=>o.player),[0,1,1]);
@@ -92,7 +92,7 @@ test('separate browsers pair once, replay identical orders and reach the same ba
     assert.ok(g.room.started && g.room.game.tick>280);
     assert.equal(log.find(m=>m.type==='state').you,info.player);
     assert.ok(log.find(m=>m.type==='doctrineOffer'));
-    states.push(JSON.stringify([g.room.game.units,g.room.game.players,g.room.game.bases]));
+    states.push(JSON.stringify([g.room.game.units,g.room.game.players,g.room.game.bases,g.room.game.front,g.room.game.outposts]));
   }
   assert.ok(states[0]===states[1]);
   await a('leave');

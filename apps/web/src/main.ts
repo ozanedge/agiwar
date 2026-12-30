@@ -1,3 +1,5 @@
+import {setupDraft} from "./staff";
+import {operations} from "./operations";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
@@ -244,7 +246,7 @@ function resetFog(seed: number, W: number, H: number) {
 
 // a unit's sight = base range + HIGH-GROUND bonus (matches server), capped, ×doctrine
 function unitSight(u: StateMsg["units"][number], s: StateMsg): number {
-  return Math.min(VISION_CAP, (UNIT_STATS[u.unit].range + highGroundBonus(heightAt(u.x, u.y, s.seed, s.gridW, s.gridH))) * VISION_MULT) * modsFor(s.armyDoctrine).visionMult;
+  return s.front.weather.vision * Math.min(VISION_CAP, (UNIT_STATS[u.unit].range * s.bonuses.range + highGroundBonus(heightAt(u.x, u.y, s.seed, s.gridW, s.gridH))) * VISION_MULT) * modsFor(s.armyDoctrine).visionMult;
 }
 
 // Current-vision blobs — rebuilt at up to 30 Hz from the units' eased positions + radii
@@ -256,6 +258,7 @@ function rebuildVisionMask() {
   const vm = modsFor(s.armyDoctrine).visionMult;
   let i = 0;
   for (const b of s.bases) if (b.owner === s.you) { setVisBlob(i, b.x, b.y, BASE_VISION * vm); i++; }
+  for (const a of s.outposts) if(a.linked&&a.owner===s.you) setVisBlob(i++,a.x,a.y,a.facility==="Radar"?145:54);
   for (const e of unitViews.values()) if (e.u.owner === s.you) { setVisBlob(i, e.gx, e.gy, e.vr); i++; }
   for (let j = i; j < visPool.length; j++) visPool[j].visible = false;
   app.renderer.render({ container: visScene, target: visRT, clear: true });
@@ -274,6 +277,7 @@ function renderFog(s: StateMsg) {
     exploredCoarse.add(key); softBlob(expScene, gx, gy, R); grew = true;
   };
   for (const b of s.bases) if (b.owner === s.you) stamp(b.x, b.y, BASE_VISION * vm);
+  for(const a of s.outposts) if(a.linked&&a.owner===s.you) stamp(a.x,a.y,a.facility==="Radar"?145:54);
   for (const u of s.units) if (u.owner === s.you) stamp(u.x, u.y, unitSight(u, s));
   if (grew) app.renderer.render({ container: expScene, target: expRT, clear: true });
 }
@@ -349,16 +353,17 @@ function connect() {
       latestState = msg;
       if (viewButton.disabled && !contextLost) viewButton.disabled=false;
       // Leave the HUD and live controls independent of the graphics device.
-      updateHud(msg); updateSandstorm(msg); updateInventory(msg);
+      updateHud(msg); updateInventory(msg);
+      try { ops.receive(msg); } catch (e) { console.error("Operations display unavailable",e); }
       if (tactical.canvas.hidden) {
         try { render(msg); spawnShots(msg); spawnUfx(msg); }
         catch(error) { graphicsFailure(error,2); }
       }
     }
     else if (msg.type === "camps") { latestCamps = msg.camps; latestTurretBudget = msg.turretBudget; latestField = msg.fieldGeneral; latestAdvisor = msg.advisor; latestActiveOrder = msg.activeOrder ?? null; syncCommanders(); }
-    else if (msg.type === "notice") { showNotice(msg.text, msg.level); }
+    else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
-    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won); }
+    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won); ops.results(); }
     else if (msg.type === "doctrineOffer") { showDoctrinePicker(msg.current, msg.faction); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
@@ -374,36 +379,6 @@ function connect() {
   });
   window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 }
-// ---- SANDSTORM overlay: a drifting sand veil + countdown while the board-clearing storm scours the field ----
-let sandstormEl: HTMLDivElement | null = null;
-function updateSandstorm(s: StateMsg) {
-  const st = s.sandstorm;
-  if (!st) { if (sandstormEl) sandstormEl.style.opacity = "0"; return; }
-  if (!sandstormEl) {
-    const style = document.createElement("style");
-    style.textContent = "@keyframes sand-drift{0%{background-position:0 0,0 0}100%{background-position:240px -90px,-160px 60px}}";
-    document.head.appendChild(style);
-    sandstormEl = document.createElement("div");
-    sandstormEl.id = "sandstorm";
-    sandstormEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:50;opacity:0;transition:opacity .5s ease;" +
-      "background:" +
-      "repeating-linear-gradient(108deg,rgba(222,188,120,0) 0,rgba(222,188,120,.14) 7px,rgba(166,126,66,.07) 17px)," +
-      "radial-gradient(ellipse at 50% 38%,rgba(206,166,104,.18),rgba(150,108,54,.6));" +
-      "background-size:300px 300px,cover;animation:sand-drift 1.1s linear infinite;";
-    const banner = document.createElement("div");
-    banner.id = "sandstorm-banner";
-    banner.style.cssText = "position:absolute;top:13%;left:50%;transform:translateX(-50%);text-align:center;" +
-      "color:#2e2008;text-shadow:0 1px 0 rgba(255,232,182,.7);letter-spacing:.18em;font-weight:700;white-space:nowrap;";
-    sandstormEl.appendChild(banner);
-    document.body.appendChild(sandstormEl);
-  }
-  sandstormEl.style.opacity = String(0.3 + 0.55 * st.progress); // veil thickens as the storm peaks
-  (sandstormEl.firstChild as HTMLDivElement).innerHTML =
-    `<div style="font-size:32px">⛈ SANDSTORM</div>` +
-    `<div style="font-size:13px;font-weight:500;opacity:.9;letter-spacing:.08em">Both armies are being swept away. Bases survive.</div>` +
-    `<div style="font-size:15px;margin-top:5px">Production resumes in ${st.secsLeft}s</div>`;
-}
-
 // ---- ARTIFACT INVENTORY + FORGE (right panel) ----
 const invGrid = document.getElementById("inv-grid")!;
 const forgeEl = document.getElementById("forge")!;
@@ -1158,7 +1133,7 @@ function showEndscreen(won: boolean) {
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
     `<div class="big">${won ? "VICTORY" : "DEFEAT"}</div>` +
-    `<div class="end2">${won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
+    `<div class="end2">${latestState?.front.victory!=null ? "Territory victory" : won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
     `<div class="endbtns"><button id="end-solo">▸ New game</button><button id="end-online">⚔ Find online opponent</button></div>`;
   el.className = "show " + (won ? "win" : "lose"); // re-set class so the entrance animation replays
   (document.getElementById("end-solo") as HTMLButtonElement).onclick = () => restart(true);
@@ -1216,7 +1191,7 @@ function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
     `<div class="dpanel">` +
     `<svg class="dtimer" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="18"/><circle class="ring" cx="22" cy="22" r="18"/><text id="dtnum" x="22" y="26.5">${DOCTRINE_SECONDS}</text></svg>` +
     `<h3>Choose your army</h3>` +
-    `<div class="dsub">First your faction, then your doctrine. Auto-selects Anthropic · Combined Arms when the timer runs out.</div>` +
+    `<div class="dsub">Choose a faction and doctrine. Hold connected sites to score 1,200 points or destroy the enemy HQ. Press M for the map.</div>` +
     `<div class="facrow"></div>` +
     `<div class="facros"></div>` +
     `<div class="dcards"></div></div>`;
@@ -1246,7 +1221,7 @@ function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
     c.onclick = () => pickDoctrine(d.id);
     cards.appendChild(c);
   }
-  stage.appendChild(el);
+  document.body.appendChild(el);
   // 15s circular spindown → auto-pick Combined Arms (balanced) on timeout
   const ring = el.querySelector(".ring") as SVGCircleElement;
   ring.style.strokeDasharray = `${C}`;
@@ -1499,6 +1474,13 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
   const body = neutral ? 0x615b48 : tint(accent, -0.5); // muted structure; accent = trim/lights/beacon
   const pulse = 0.5 + 0.5 * Math.sin(s.tick / 6);
   const gy = cy + 4; // building footing on the tile
+  if(a.ruinedUntil>s.tick){
+    g.ellipse(cx,gy,25,11).fill({color:0x090b10,alpha:.84});
+    for(let i=0;i<6;i++)isoBox(g,cx+Math.sin(i*72)*12,gy+Math.cos(i*72)*6,6,3,3+i%4,0x4e4545);
+    const ruin=new Text({text:"Rebuilding "+Math.ceil((a.ruinedUntil-s.tick)/10)+"s",style:{fontSize:12,fill:0xffba64}});
+    ruin.anchor.set(.5,1);ruin.position.set(cx,gy-20);g.addChild(ruin);
+    return g;
+  }
 
   // shadow + capture-glow pad (stronger pulse while neutral, to read as "claimable")
   g.ellipse(cx, gy + 2, 18, 9).fill({ color: 0x000000, alpha: 0.32 });
@@ -1521,6 +1503,17 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
 
   if (a.owner >= 0 && a.hp < a.maxHp) g.rect(cx - 12, beaconY - 12, (a.hp / a.maxHp) * 24, 2.5).fill(accent); // hp
 
+  if(a.facility==="Radar"){
+    g.arc(cx,beaconY-2,10,.12,Math.PI-.32).stroke({color:accent,width:3});
+    g.circle(cx,beaconY-7,14+6*pulse).stroke({color:accent,alpha:.42,width:1});
+  }else if(a.facility==="Oil"){
+    g.moveTo(cx-7,topY).lineTo(cx,topY-23).lineTo(cx+7,topY).moveTo(cx-5,topY-6).lineTo(cx+4,topY-11).lineTo(cx-2,topY-15).stroke({color:accent,width:2});
+  }else if(a.facility==="Factory"){
+    for(let i=0;i<2;i++)isoBox(g,cx+7-13*i,gy-7,4,2,22+i*3,0x536877);
+  }else{
+    g.moveTo(cx,beaconY+6).lineTo(cx+22,beaconY-6).stroke({color:0x465c66,width:6});
+    g.circle(cx+22,beaconY-6,3).fill(accent);
+  }
   // capture SPINDOWN: a circular progress ring while a builder is channeling the claim
   const capping = neutral && a.capProgress > 0;
   const ringY = beaconY - 16;
@@ -1532,14 +1525,12 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
     const a0 = -Math.PI / 2;
     g.moveTo(cx + 9 * Math.cos(a0), ringY + 9 * Math.sin(a0)).arc(cx, ringY, 9, a0, a0 + a.capProgress * Math.PI * 2).stroke({ color: cc, width: 3.2, alpha: 0.95 });
   }
-  const label = neutral ? (capping ? `${a.bonus.label}  ⟳ ${Math.round(a.capProgress * 100)}%` : `${a.bonus.label}  ▸ send a builder`) : a.bonus.label;
+  const label = a.bonus.label+(neutral?(capping?"  "+Math.floor(100*a.capProgress)+"%":""):(a.linked?"  •":"  CUT"));
   const t = new Text({ text: label, style: { fill: accent, fontFamily: "JetBrains Mono, monospace", fontSize: 10 } });
   t.anchor.set(0.5, 1); t.x = cx; t.y = (capping ? ringY - 12 : beaconY) - (a.owner >= 0 && a.hp < a.maxHp ? 16 : 8); g.addChild(t);
   g.zIndex = a.x + a.y; // sits with terrain depth
-  if (neutral) { // click to direct forces to capture it
-    g.eventMode = "static"; g.cursor = "pointer";
-    g.on("pointertap", () => sendCmd({ type: "captureOutpost", id: a.id }));
-  }
+  g.eventMode="static";g.cursor="pointer";
+  g.on("pointertap",()=>ops.choose(a.id-1));
   return g;
 }
 
@@ -2170,6 +2161,7 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
   const glow = u.owner === s.you ? GLOW_OWN : GLOW_ENEMY; // ground glow = allegiance (green ally / red enemy)
   const body = factionColorOf(u, s); // faction color (for the turret pedestal)
   // soft DIRECTIONAL contact shadow (key light upper-left → shadow falls down-right), layered for a
+  if(u.isolated&&u.owner===s.you)g.ellipse(0,1,rad+4,(rad+4)*.55).stroke({color:0xffad53,width:1.3,alpha:.85});
   // blurred penumbra → tight contact core, so the unit reads as grounded rather than a flat disc.
   if (!baked) { // baked sprites carry their own rendered shadow
     g.ellipse(2.4, 5, 13 * fp.x, 5.2 * fp.y).fill({ color: 0x000000, alpha: 0.14 }); // outer penumbra
@@ -2624,15 +2616,17 @@ function buildCommanders() {
   const orders = document.createElement("div");
   orders.className = "orders";
   orders.innerHTML =
-    `<div class="ordhd">⌖ ORDERS <span class="ordsub">→ broadcast to your whole staff</span></div>` +
-    `<textarea id="order-input" placeholder="Command your generals & advisors…  e.g. “push the east, tanks up front, save for armor”  (Enter to send)"></textarea>` +
-    `<button class="send" id="order-send">Relay order ▸</button>`;
+    `<div class="ordhd">ORDERS <button id="draft-order" title="Suggest a plan based on your text and the visible battlefield">Draft plan</button></div>` +
+    `<textarea id="order-input" placeholder="Try “Distract east, then flank west with tanks and attack HQ” (Enter to send)"></textarea>` +
+    `<button class="send" id="order-send">Relay order</button>`;
   controlsEl.appendChild(orders);
+  setupDraft(()=>latestState,showNotice);
   const relay = () => {
     const inp = document.getElementById("order-input") as HTMLTextAreaElement;
     const text = inp.value.trim();
     if (!text) return;
     inp.value = "";
+    inp.dispatchEvent(new Event("input",{bubbles:true}));
     sendCmd({ type: "command", text });
   };
   (document.getElementById("order-send") as HTMLButtonElement).onclick = relay;
@@ -2660,7 +2654,7 @@ function syncCommanders() {
     const remain = Math.max(0, Math.ceil((c.cooldownUntil - Date.now()) / 1000));
     setText(`cool-${c.id}`, c.compiling ? "compiling…" : remain > 0 ? `recompiles in ${remain}s` : "");
   }
-  if (latestField) { setText("lbl-field", latestField.label); setText("mem-field", latestField.prompt); }
+  if (latestField) { setText("lbl-field",latestState?"Field Gen. "+latestState.front.command.leader:latestField.label); setText("mem-field", latestField.prompt); }
   const fa = document.getElementById("fgactive");
   if (fa) {
     if (latestActiveOrder) {
@@ -2799,7 +2793,37 @@ function graphicsFailure(error:unknown, count:number) {
   showNotice("Switched to tactical view. The match is still running.", "info");
 }
 
+const ops=operations(stage,sendCmd,
+  ()=>({x:world.x,y:world.y,zoom:cam.scale}),
+  c=>{world.x=c.x;world.y=c.y;cam.scale=c.zoom;world.scale.set(c.zoom);},
+  (s,seek)=>{
+    latestState=s;
+    updateHud(s);updateInventory(s);
+    if(!tactical.canvas.hidden)return;
+    try{
+      if(seek){
+        for(const shot of projectiles)releaseProj(shot);
+        projectiles.length=windPuffs.length=debris.length=ufxList.length=0;
+        windTrails.clear();fx.clearForSeek();fxLayer.clear();ufxG.clear();
+        for(const w of [...wrecks,...dyingUnits])w.holder.destroy({children:true,context:true,style:true});
+        wrecks.length=0;dyingUnits.length=0;
+        for(const e of unitViews.values())e.holder.destroy({children:true,context:true,style:true});
+        unitViews.clear();
+        exploredCoarse.clear();
+        for (const c of expScene.removeChildren()) c.destroy();
+        if(expRT)app.renderer.render({container:expScene,target:expRT,clear:true});
+      }
+      render(s);spawnShots(s);spawnUfx(s);
+    }catch(error){graphicsFailure(error,2);}
+  });
+// The replay layout fills the viewport and changes the size of the battlefield.
+new ResizeObserver(()=>{
+  if(!contextLost&&stage.clientWidth&&stage.clientHeight)app.resize();
+}).observe(stage);
+let effectsInterrupted=false;
 startFrames(time=>{
+  try { ops.frame(time,!tactical.canvas.hidden); effectsInterrupted=false; }
+  catch(e) { if(!effectsInterrupted)console.error("Overlay frame interrupted",e); effectsInterrupted=true; }
   if (!tactical.canvas.hidden) {
     if (latestState) tactical.draw(time,latestState,world.x,world.y,cam.scale);
     return;

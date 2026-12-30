@@ -1,0 +1,308 @@
+import {BOMB_COST,CAP,DEMO_COST,GOAL,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import type {ClientMsg,StateMsg} from "../../../shared/types";
+import {elevationAt,heightAt} from "../../../shared/terrain";
+import {color,connections,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
+import "./operations.css";
+
+const $=(id:string)=>document.getElementById(id)!;
+type Camera={x:number;y:number;zoom:number};
+export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=>Camera,move:(c:Camera)=>void,replayFrame:(s:StateMsg,seek:boolean)=>void){
+  const fx=warFX(stage);
+  const bar=document.createElement("div");
+  bar.id="warbar";
+  bar.innerHTML='<button id="ops-open" title="Open the operations map (M)">Operations</button><button id="control-score" title="Race to 1,200 control or destroy HQ"></button><span id="conditions"></span><button id="director" title="Follow the biggest battles (C)">Director</button><button id="home-camera" title="Focus your HQ (H)">HQ</button>';
+  $("title").after(bar);
+  stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button>');
+  const dialog=document.createElement("dialog");
+  dialog.id="operations";
+  dialog.innerHTML=`<div class="ops-title"><div><h2>Operations map</h2><div id="op-score"></div></div><button id="close-map">Close</button></div>
+  <div class="ops-body"><div class="ops-cartography">
+    <canvas width="780" height="1200" id="atlas" aria-label="Select an installation or bridge on the map"></canvas>
+    <div id="places"></div></div>
+  <section>
+    <div class="ops-part"><h3 id="site-name"></h3><p id="site-info"></p>
+    <div class="ops-row"><button id="op-action"></button><button id="op-bomb"></button><button id="op-see">Focus</button></div>
+    <p id="op-result" role="status"></p></div>
+    <div class="ops-part"><h3>Field command</h3><div class="ops-row" id="leadership"><button>Mercer</button><button>Reyes</button><button>Vance</button></div>
+    <p id="op-style"></p><div id="op-phase"></div><p id="op-path"></p>
+    <div class="ops-row"><button id="op-flank">Feint & flank</button><button id="op-cut">Cut supply</button><button id="op-auto">Auto</button></div>
+    <p id="op-units"></p><div id="reports"></div></div>
+    <details><summary>Battle rules</summary><p>Break their HQ or lead at 1,200 points. Each site connected to your HQ earns 1 point per second. Scoring doubles after 3 minutes and triples after 5 minutes or at 320 units. Ties play on.</p>
+    <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
+    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
+    <p>White dashes show the main route. Purple marks the diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ.</p></details>
+    </section></div>`;
+  document.body.appendChild(dialog);
+  const playback=document.createElement("div");
+  playback.id="playback";
+  playback.hidden=true;
+  playback.innerHTML='<button id="pause-reel">Pause</button><input aria-label="Battle timeline" id="scrub" type="range" min="0" value="0"><span id="reel-time"></span><button id="reel-rate">1×</button><button id="reel-next">Next highlight</button><button id="exit-reel">Results</button>';
+  document.body.appendChild(playback);
+  const timeline=$("scrub") as HTMLInputElement,atlas=$("atlas") as HTMLCanvasElement,mini=$("overview") as HTMLCanvasElement;
+  const bg=document.createElement("canvas");
+  bg.width=260;bg.height=400;
+  const marks:Mark[]=[],frames:StateMsg[]=[],highlights:Report[]=[];
+  let state:StateMsg|undefined,preview:Order|null=null,selected=-1,watch=false,over=false,playing=false,paused=false;
+  let target:Point|null=null,lastSwap=-100,stamp=0,lastFrame=0,position=0,speed=1,seed=-1,frameIndex=0,lastRecorded=-1;
+  function buildMap(s:StateMsg){
+    const c=bg.getContext("2d")!;
+    for(let y=0;y<400;y+=2)for(let x=0;x<260;x+=2){
+      const e=heightAt(x*2,y*2,s.seed,s.gridW,s.gridH);
+      c.fillStyle=e<.34?"#113343":e>.82?"#46525c":e>.65?"#293f45":e<.4?"#424e44":"#203739";
+      c.fillRect(x,y,2,2);
+    }
+    const places=$("places");
+    places.replaceChildren();
+    for(let i=0;i<10;i++){
+      const a=i<8?s.outposts[i]:bridge(i-8);
+      const b=document.createElement("button");
+      b.style.left=(a.x/5.2)+"%";b.style.top=(a.y/8)+"%";
+      b.onclick=()=>{selected=i;$("op-result").textContent="";update();};
+      places.appendChild(b);
+    }
+    seed=s.seed;
+  }
+  function drawMap(s:StateMsg,canvas:HTMLCanvasElement,large:boolean){
+    const c=canvas.getContext("2d")!;
+    c.setTransform(canvas.width/520,0,0,canvas.height/800,0,0);
+    c.drawImage(bg,0,0,520,800);
+    c.strokeStyle="#8ebebe24";c.lineWidth=1;
+    c.beginPath();
+    for(let i=0;i<=800;i+=65){c.moveTo(0,i);c.lineTo(520,i);c.moveTo(i,0);c.lineTo(i,800);}
+    c.stroke();
+    connections(c,s,p=>[p.x,p.y],preview??s.front.command.order,true);
+    for(const a of s.outposts){
+      c.fillStyle=color(a.owner,s.you);
+      c.fillRect(a.x-11,a.y-11,22,22);
+      if(a.capProgress){c.fillStyle=color(a.capOwner,s.you);c.fillRect(a.x-48,a.y+29,96*a.capProgress,5);}
+    }
+    for(let i=0;i<3;i++){
+      const a=bridge(i);
+      c.fillStyle=s.front.bridges[i]?red:"#aabdc5";c.fillRect(a.x-6,a.y-19,12,38);
+    }
+    c.textAlign="center";c.font="bold 18px monospace";
+    for(const p of [0,1]){
+      const a=hq(p);c.fillStyle=color(p,s.you);c.fillRect(a.x-12,a.y-10,24,20);
+      if(large)c.fillText(p===s.you?"YOUR HQ":"ENEMY HQ",a.x,a.y+(p?34:-24));
+    }
+    for(const u of s.units){
+      c.fillStyle=u.isolated&&u.owner===s.you?gold:color(u.owner,s.you);
+      c.fillRect(u.x-3,u.y-3,large?6:9,large?6:9);
+    }
+    const {x,y,zoom}=camera();
+    c.lineWidth=large?1:3;c.strokeStyle="#fff9";
+    c.beginPath();
+    for(const [i,j] of [[0,0],[1,0],[1,1],[0,1]]){
+      const a=(i*stage.clientWidth-x)/(4.5*zoom),b=(j*stage.clientHeight-y)/(2.25*zoom);
+      c.lineTo((b+a)/2,(b-a)/2);
+    }
+    c.closePath();c.stroke();
+    if(!large)return;
+    Array.from($("places").children).forEach((node,i)=>{
+      const btn=node as HTMLButtonElement,a=s.outposts[i];
+      btn.style.color=a?color(a.owner,s.you):s.front.bridges[i-8]?red:"#e6f8ff";
+      btn.textContent=a?(a.ruinedUntil>s.tick?"Ruins":a.facility+(a.owner>=0&&!a.linked?" ×":"")):(i===8?"W Bridge":"E Bridge");
+      btn.setAttribute("aria-pressed",String(i===selected));
+    });
+  }
+  function focus(a:Point,zoom=1.15,gain=1){
+    if(!state)return;
+    const c=camera(),z=c.zoom+(zoom-c.zoom)*gain;
+    const y=(a.x+a.y)*2.25-elevationAt(a.x,a.y,state.seed,state.gridW,state.gridH);
+    const x=(a.x-a.y)*4.5;
+    // Ease the world-space center independently from the lens.
+    const w=stage.clientWidth/2,h=stage.clientHeight/2;
+    move({x:w-z*((w-c.x)/c.zoom*(1-gain)+x*gain),y:h-z*((h-c.y)/c.zoom*(1-gain)+y*gain),zoom:z});
+  }
+  function director(on:boolean){
+    watch=on;lastSwap=-100;target=null;
+    $("director").setAttribute("aria-pressed",String(on));
+    $("director").textContent=on?"Following":"Director";
+  }
+  function follow(s:StateMsg){
+    const since=s.tick-lastSwap;
+    if(target&&since>=0&&since<43)return;
+    const big=s.front.command.reports.find(e=>e.weight>=4&&s.tick-e.tick<24);
+    const fire=s.shots.map(a=>({x:a.bx,y:a.by}));
+    const clash=fire.concat(s.deaths).slice(0,36);
+    const intensity=(a:Point)=>clash.filter(b=>dist(a,b)<66).length;
+    const siege=s.outposts.find(a=>a.capProgress>.15);
+    const vanguard=s.units.filter(u=>u.owner===s.you).sort((a,b)=>dist(a,hq(1-s.you))-dist(b,hq(1-s.you)))[0];
+    target=big??s.front.flights[0]??clash.sort((a,b)=>intensity(b)-intensity(a))[0]??siege??vanguard??hq(s.you);
+    lastSwap=s.tick;
+  }
+  function choose(i:number){
+    selected=i;
+    $("op-result").textContent="";
+    if(!dialog.open)dialog.showModal();
+    update();
+  }
+  function toggle(){
+    if(dialog.open){dialog.close();return;}
+    if(!state||playing||over||$("doctrine")||$("standby"))return;
+    const i=state.front.command.order?.focus??-1;
+    choose(selected>=0?selected:i>=0?i:state.you?0:6);
+  }
+  for(const id of ["ops-open","control-score","scope","dispatch"])$(id).onclick=toggle;
+  $("close-map").onclick=()=>dialog.close();
+  $("director").onclick=()=>director(!watch);
+  $("home-camera").onclick=()=>{if(state){director(false);focus(hq(state.you),1);}};
+  stage.addEventListener("pointerdown",e=>{if(e.target instanceof HTMLCanvasElement&&e.target!==mini)director(false);});
+  stage.addEventListener("wheel",()=>director(false),{passive:true});
+  window.addEventListener("keydown",e=>{
+    if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
+    const key=e.key.toLowerCase();
+    if(key==="m")toggle();
+    if(dialog.open)return;
+    if(key==="c")director(!watch);
+    if(key==="h")$("home-camera").click();
+  });
+  function action(action:"defend"|"secure"|"strike"|"demolish"|"auto"){
+    send({type:"front",action,index:selected>=8?selected-8:selected});
+    $("op-result").textContent="Order relayed";
+  }
+  $("op-action").onclick=()=>action(selected>=8?"demolish":state?.outposts[selected]?.owner===state?.you?"defend":"secure");
+  $("op-bomb").onclick=()=>action("strike");
+  $("op-auto").onclick=()=>action("auto");
+  $("op-see").onclick=()=>{
+    if(!state)return;
+    director(false);focus(state.outposts[selected]??bridge(selected-8));dialog.close();
+  };
+  $("op-flank").onclick=()=>{send({type:"command",text:"Feint east, then flank west with tanks and attack HQ"});};
+  $("op-cut").onclick=()=>{send({type:"command",text:"Cut enemy supply lines"});};
+  for(const b of $("leadership").querySelectorAll("button"))b.onclick=()=>send({type:"commander",name:b.textContent as Leader});
+  function previewText(){
+    const s=state,inp=$("order-input") as HTMLTextAreaElement|null;
+    preview=s&&inp&&tacticalWords.test(inp.value)?plan(s.outposts,s.units,s.front.bridges,s.you,s.front.command,s.tick,inp.value):null;
+  }
+  document.addEventListener("input",ev=>{if((ev.target as HTMLElement).id==="order-input"){previewText();update();}});
+  function update(){
+    const s=state;if(!s)return;
+    const f=s.front,p=s.you,cmd=f.command;
+    const score=f.score[p]+" / "+GOAL+"   ·   "+f.score[1-p]+" enemy";
+    $("control-score").textContent=score+"   ×"+f.rate;
+    $("conditions").textContent=timeCode(s.tick)+"  "+f.weather.light+(f.weather.rain?" / Rain":"");
+    $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
+    const op=preview??cmd.order;
+    $("dispatch").querySelector("b")!.textContent=(preview?"PREVIEW":cmd.leader.toUpperCase())+"   /   "+(op?.title??"Secure territory");
+    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):s.rally?"Rally in effect":cmd.reports[0]?.text??"Open the map for orders";
+    drawMap(s,mini,false);
+    if(!dialog.open)return;
+    drawMap(s,atlas,true);
+    $("op-score").textContent=score+"   ·   "+f.rate+"× control   ·   "+s.resources+" credits";
+    const node=s.outposts[selected];
+    const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;
+    bomb.hidden=!node;
+    if(node){
+      const ruined=node.ruinedUntil>s.tick;
+      $("site-name").textContent=node.bonus.label+" · "+(ruined?"Ruins":node.owner<0?"Neutral":node.owner===p?"Friendly":"Hostile");
+      $("site-info").textContent=(ruined?"Rebuilds in "+Math.ceil((node.ruinedUntil-s.tick)/10)+"s":node.owner<0?"Capture "+Math.floor(100*node.capProgress)+"%":(node.linked?"Supplied":"Isolated")+" · "+Math.ceil(node.hp)+" HP")+" · "+benefit[node.facility]+".";
+      action.textContent=node.owner===p?"Defend":"Secure";
+      action.disabled=false;
+      bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
+      bomb.disabled=ruined||node.owner===p||cmd.nextStrike>s.tick||s.resources<BOMB_COST;
+    }else{
+      const i=selected-8,down=f.bridges[i];
+      $("site-name").textContent=flank(i)+" Bridge";
+      $("site-info").textContent=down?"Reopens in "+Math.ceil(down/10)+"s":"Control an adjacent connected site or send ground forces within 64 cells. Demolition cuts both supply lines for 45s.";
+      action.textContent="Demolish "+DEMO_COST;action.disabled=!!down||s.resources<DEMO_COST;
+    }
+    for(const b of $("leadership").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.textContent===cmd.leader));
+    $("op-style").textContent=leaders[cmd.leader];
+    $("op-phase").textContent=op?(preview?"Preview · ":"")+op.title+"  "+(op.phase+1)+"/"+op.route.length:"Awaiting doctrine";
+    $("op-path").textContent=op?(op.decoy?"Diversion · ":"")+[...op.stages.slice(op.phase),...op.queue].join(" / "):"";
+    $("op-units").textContent=f.strength+"/"+CAP+" deployed · "+f.isolated+" isolated · "+cmd.lost+" lost";
+    $("reports").textContent=cmd.reports.slice(0,6).map(r=>timeCode(r.tick)+"  "+r.text).join("\n");
+  }
+  function receive(s:StateMsg){
+    state=s;stamp=performance.now();
+    if(s.seed!==seed)buildMap(s);
+    if(s.tick>lastRecorded){
+      recordImpact(s,marks);
+      // Archive fog-filtered frames only. Thin older samples in very long matches.
+      frames.push(s);
+      if(frames.length>2000)frames.splice(0,1500,...frames.slice(0,1500).filter((_,i)=>i%2===0));
+      for(const r of s.front.command.reports.slice().reverse()){
+        if(r.tick>lastRecorded&&r.weight>=3)highlights.push(r);
+      }
+      if(s.deaths.length>=2&&s.tick-(highlights.at(-1)?.tick??-60)>50){
+        const d=s.deaths[0];highlights.push({x:d.x,y:d.y,text:"Engagement",weight:3,tick:s.tick});
+      }
+      lastRecorded=s.tick;
+    }else if(s.tick===lastRecorded) frames[frames.length-1]=s;
+    previewText();update();
+  }
+  function seek(to:number,jump=true){
+    position=Math.min(frames[frames.length-1].tick,Math.max(frames[0].tick,to));
+    if(jump){
+      frameIndex=0;
+      lastSwap=-100;
+    }
+    while(frameIndex<frames.length-1&&frames[frameIndex+1].tick<=position)frameIndex++;
+    const s=frames[frameIndex];
+    if(jump||s!==state){state=s;stamp=performance.now();replayFrame(s,jump);update();}
+    timeline.value=String(position);
+    $("reel-time").textContent=timeCode(position);
+    if(position>=frames[frames.length-1].tick){paused=true;$("pause-reel").textContent="Restart";}
+  }
+  function replay(on:boolean){
+    playing=on;paused=false;
+    $("endscreen").style.display=on?"none":"";
+    for(const id of ["controls","right","left","ops-open","dispatch","scope","control-score"])$(id).inert=on;
+    document.body.classList.toggle("in-replay",on);
+    playback.hidden=!on;
+    timeline.max=String(frames[frames.length-1].tick);
+    $("pause-reel").textContent="Pause";
+    director(on);
+    seek(on?0:Infinity);
+    if(on)focus(hq(frames[0].you),1);
+  }
+  timeline.oninput=()=>{seek(Number(timeline.value));if(paused)$("pause-reel").textContent="Play";};
+  $("pause-reel").onclick=()=>{
+    if(position>=+timeline.max){seek(0);paused=false;}else paused=!paused;
+    $("pause-reel").textContent=paused?"Play":"Pause";
+  };
+  $("reel-rate").onclick=()=>{speed=speed>=4?1:speed*2;$("reel-rate").textContent=speed+"×";};
+  $("reel-next").onclick=()=>{
+    const e=highlights.find(r=>r.tick>position+35)??highlights[0];if(!e)return;
+    seek(e.tick-26);target=e;lastSwap=position;focus(e,1.22);
+  };
+  $("exit-reel").onclick=()=>replay(false);
+  function results(){
+    over=true;
+    if(dialog.open)dialog.close();
+    director(false);
+    $("decision")?.remove();
+    const el=$("endscreen");
+    const s=state!;
+    const text=document.createElement("div");text.className="result-stats";
+    text.textContent=timeCode(s.tick)+"   ·   "+s.front.score[s.you]+" to "+s.front.score[1-s.you]+" control   ·   "+s.front.command.lost+" units lost";
+    el.querySelector(".end2")!.after(text);
+    const review=document.createElement("button");
+    review.textContent="Watch replay";review.onclick=()=>replay(true);
+    el.querySelector(".endbtns")!.prepend(review);
+    const shots=document.createElement("div");shots.className="key-moments";
+    const events=highlights.slice().sort((a,b)=>b.weight-a.weight||b.tick-a.tick);
+    const picks:Report[]=[];
+    for(const e of events)if(picks.length<3&&!picks.some(a=>Math.abs(a.tick-e.tick)<40))picks.push(e);
+    for(const e of picks.sort((a,b)=>a.tick-b.tick)){
+      const b=document.createElement("button");b.textContent=timeCode(e.tick)+"   "+e.text;
+      b.onclick=()=>{replay(true);seek(e.tick-26);target=e;lastSwap=position;focus(e,1.3);};
+      shots.appendChild(b);
+    }
+    el.appendChild(shots);
+    $("reel-next").hidden=!highlights.length;
+  }
+  function frame(ms:number,tactical:boolean){
+    const dt=Math.max(0,Math.min(80,ms-lastFrame));lastFrame=ms;
+    if(playing&&!paused)seek(position+dt*speed/100);
+    if(!state)return;
+    if(watch&&(!playing||!paused)){
+      follow(state);
+      if(target)focus(target,state.shots.length>0?1.3:.92,1-Math.exp(-dt/400));
+    }
+    const c=camera();
+    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,playing?position-state.tick:Math.min(1.99,Math.max(0,(ms-stamp)/100)));
+  }
+  return {frame,receive,results,choose,notice:(text:string)=>{if(dialog.open)$("op-result").textContent=text;}};
+}

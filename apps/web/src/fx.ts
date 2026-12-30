@@ -147,6 +147,12 @@ export class Fx {
     this.glow.blendMode = "add"; this.beamG.blendMode = "add";
     this.glow.addChild(this.beamG);
   }
+  clearForSeek() {
+    for(const p of this.parts)this.give(p.s,p.layer);
+    for(const mark of this.scorches)mark.s.destroy();
+    this.parts.length=this.scorches.length=this.beams.length=this.emitters.length=0;
+    this.beamG.clear();
+  }
   private layerOf(l: Layer): Container { return l === "glow" ? this.glow : l === "smoke" ? this.smoke : l === "fire" ? this.fire : this.ground; }
   get busy() { return this.parts.length > 0 || this.beams.length > 0 || this.emitters.length > 0; }
   /** A pooled sprite the caller positions itself each frame (projectile heads); hand it back with give(). */

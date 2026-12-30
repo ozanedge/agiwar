@@ -40,6 +40,7 @@ export interface Camp {
 }
 
 export interface UnitState {
+  isolated?: boolean;
   id: number;
   owner: number; // player index
   camp: DoctrineId | null; // trained doctrine; null for buildings (placed, not trained)
@@ -98,6 +99,7 @@ export type OutpostBonusKind = "income" | "range" | "hp" | "damage" | "armor" | 
 /** A capturable map resource. Neutral (owner -1) until a player invests to claim it;
  *  then it grants a passive bonus + acts as a turret-build anchor, and can be attacked. */
 export interface Outpost {
+  facility: import("./front").Facility; linked:boolean; ruinedUntil:number;
   id: number;
   x: number;
   y: number;
@@ -148,7 +150,7 @@ export interface StateMsg {
   bases: BaseState[];
   shots: Shot[]; // weapon fire since the last broadcast (fog-gated) — client animates projectiles
   deaths: Death[]; // units that died since the last broadcast (fog-gated) — client animates death FX
-  outposts: Outpost[]; // visible outposts (fog-gated)
+  outposts: Outpost[]; // public supply network
   bonuses: { income: number; range: number; hp: number; damage: number; armor: number; speed: number }; // recipient's total bonuses (outposts + investments)
   invest: Record<OutpostBonusKind, number>; // recipient's purchased investment levels
   queuedInvest: OutpostBonusKind | null; // an upgrade the player has queued — all other spending pauses to save for it
@@ -156,7 +158,7 @@ export interface StateMsg {
   boosterCost: number; // current cost to buy a morale booster (scales with army size)
   armyDoctrine: string; // recipient's chosen build identity (id from shared/doctrine.ts); "balanced" until chosen
   rally: { x: number; y: number } | null; // recipient's active rally/commitment point (units concentrate here)
-  sandstorm: { progress: number; secsLeft: number } | null; // active board-clearing storm: 0..1 intensity + countdown
+  front: import("./front").Intel;
   drops: ArtifactDrop[]; // this client's un-harvested artifact drops on the map
   artifacts: number[]; // this client's harvested inventory: count per artifact type (length 5)
   ultimates: ActiveUltimate[]; // this client's forged ultimates (id + cooldown progress)
@@ -236,6 +238,8 @@ export interface FieldGeneralDecision {
 
 /** client -> server commands. Deliberately sparse — this is a low-APM game. */
 export type ClientMsg =
+  | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"; index:number}
+  | {type:"commander"; name:import("./front").Leader}
   | { type: "command"; text: string } // ONE order broadcast to the whole staff; each commander applies the part relevant to its role
   | { type: "editPrompt"; camp: DoctrineId; prompt: string }
   | { type: "editFieldGeneral"; prompt: string } // reauthor the field general's command style

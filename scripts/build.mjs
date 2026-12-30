@@ -9,7 +9,7 @@ files['/play']=['text/html; charset=utf-8',await readFile('apps/web/dist/index.h
 for (const dir of ['assets','units']) {
   for (const name of await readdir('apps/web/dist/'+dir)) {
     const path='/'+dir+'/'+name;
-    const type={js:'text/javascript',webp:'image/webp',json:'application/json'}[name.split('.').at(-1)];
+    const type={css:'text/css; charset=utf-8',js:'text/javascript',webp:'image/webp',json:'application/json'}[name.split('.').at(-1)];
     if (!type) throw Error('Missing media type '+path);
     files[path]=[type, await readFile('apps/web/dist'+path,type==='image/webp'?'base64':'utf8')];
   }

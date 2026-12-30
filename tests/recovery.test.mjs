@@ -82,30 +82,3 @@ test('a solo reload restores a playable army and the same map from a compact che
   assert.ok(next.tick>prior.tick);
   assert.ok(next.units.some(u=>prior.units.some(v=>v.id===u.id && (u.x!==v.x || u.y!==v.y))));
 });
-test("a 400-unit sandstorm clears both armies, then production and movement resume",async()=>{
-  const built=await build({stdin:{contents:"export {session} from './server/src/session'; export {spawnUnit} from './server/src/sim';",resolveDir:process.cwd()},bundle:true,format:"esm",define:{"process.env":"{}"},write:false});
-  const {session,spawnUnit}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
-  let state;
-  const match=session(732,Date.now(),0,true,msg=>{if(msg.type==="state")state=msg;});
-  await match.local({type:"chooseArmyDoctrine",id:"balanced",faction:"anthropic"});
-  const game=match.room.game;
-  for(let i=game.units.length;i<400;++i) {
-    spawnUnit(game,i%2,null,"turret",{x:30+(i%16)*28,y:80+Math.floor(i/16)*23});
-  }
-  await match.advance(200,2);
-  assert.equal(state.sandstorm.secsLeft,30);
-  const end=game.sandstorm.until;
-  await match.advance((end-5)*100,300);
-  assert.ok(state.sandstorm);
-  assert.equal(game.units.length,0,JSON.stringify(game.units.map(u=>[u.unit,u.repairing,u.rearming,u.hp])));
-  assert.ok(game.bases.every(b=>b.hp>0));
-  await match.advance((end+60)*100,65);
-  assert.equal(game.sandstorm,null);
-  const positions=new Map(state.units.map(u=>[u.id,[u.x,u.y]]));
-  assert.ok(positions.size>0);
-  await match.advance((end+80)*100,20);
-  assert.ok(state.units.some(u=>{
-    const previous=positions.get(u.id);
-    return previous && (u.x!==previous[0] || u.y!==previous[1]);
-  }));
-});

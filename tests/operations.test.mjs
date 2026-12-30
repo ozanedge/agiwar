@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+
+// These are unit tests with DOM and canvas spies. No rendering device is needed.
+test("operations controls issue real commands and the timeline seeks recorded states",async()=>{
+  const built=await build({stdin:{resolveDir:process.cwd(),contents:
+    "export {draft} from './apps/web/src/staff'; export {operations} from './apps/web/src/operations'; export * from './shared/front';"},
+    bundle:true,loader:{".css":"empty"},format:"esm",write:false});
+  const {draft,operations,depots,newFront,plan}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const ids=new Map(),noop=()=>{},get=id=>ids.get(id);
+  let draws=0;
+  const ctx=new Proxy({createRadialGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
+     {get:(t,k)=>t[k]??noop});
+  class Element{
+    children=[];value="";style={};textContent="";classList={toggle:noop};matches=new Map();
+    set id(id){this.name=id;ids.set(id,this);}
+    get id(){return this.name;}
+    set innerHTML(html){for(const m of html.matchAll(/\bid="([^"]+)"/g))new Element().id=m[1];}
+    insertAdjacentHTML(where,html){this.innerHTML=html;}
+    setAttribute(k,v){this[k]=v;}
+    replaceChildren(){this.children=[];}
+    appendChild(el){this.children.push(el);}
+    prepend(el){this.children.unshift(el);}
+    addEventListener(){} remove(){} after(){} click(){this.onclick();}
+    showModal(){this.open=true;} close(){this.open=false;}
+    querySelector(key){if(!this.matches.has(key))this.matches.set(key,new Element());return this.matches.get(key);}
+    querySelectorAll(){return this.children;}
+    getContext(){return ctx;}
+  }
+  for(const id of ["title","stage","order-input","endscreen","controls","left","right"])new Element().id=id;
+  Object.assign(get("stage"),{clientWidth:750,clientHeight:500});
+  const windowMock=new Element();
+  globalThis.document={getElementById:get,createElement:()=>new Element(),body:new Element(),addEventListener:noop};
+  globalThis.window=windowMock;
+  try{
+    const commands=[],shown=[];
+    let camera={x:0,y:0,zoom:1};
+    const ctrl=operations(get("stage"),c=>commands.push(c),()=>camera,c=>camera=c,(s,seek)=>shown.push([s.tick,seek]));
+    const f=newFront(3),posts=depots(),cmd=f.commands[0];
+    cmd.order=plan(posts,[],f.bridges,0,cmd,0,"Distract east, then flank west and attack HQ");
+    const unit={owner:0,x:244,y:720,unit:"tank"};
+    const s={tick:0,seed:3,you:0,resources:450,gridW:520,gridH:800,units:[unit],shots:[],deaths:[],bases:[],outposts:posts,
+      front:{...f,command:cmd,strength:1,isolated:0}};
+    assert.match((await draft(s,"Increase our income")).text,/Oil/);
+    const local={availability:async()=>"available",create:async()=>({prompt:async()=>"[5,1]",destroy:noop})};
+    assert.equal((await draft(s,"Take their resources",local)).text,"Secure West Oil then Attack HQ");
+    const invalid={...local,create:async()=>({prompt:async()=>"[-1]",destroy:noop})};
+    assert.equal((await draft(s,"Protect HQ",invalid)).text,"Defend HQ");
+    ctrl.receive(structuredClone(s));
+    get("ops-open").click();
+    assert.equal(get("operations").open,true);
+    assert.equal(get("places").children.length,10);
+    get("places").children[1].click();
+    get("op-action").click();get("op-bomb").click();
+    get("places").children[9].click();get("op-action").click();
+    assert.deepEqual(commands,[{type:"front",action:"secure",index:1},{type:"front",action:"strike",index:1},{type:"front",action:"demolish",index:1}]);
+    get("close-map").click();
+    get("director").click();
+    ctrl.frame(100,false);
+    assert.notEqual(camera.x,0);
+    s.tick=40;s.front.command.reports=[{x:144,y:312,weight:5,tick:40,text:"West Bridge destroyed"}];
+    s.front.weather={night:1,rain:true};
+    s.front.flights.push({origin:{x:260,y:780},x:378,y:310,owner:0,start:0,end:100});
+    s.deaths.push({kind:"tank",x:170,y:240});
+    ctrl.receive(structuredClone(s));ctrl.frame(300,false);
+    assert.ok(draws>0);
+    s.tick=100;ctrl.receive(structuredClone(s));ctrl.results();
+    get("endscreen").querySelector(".endbtns").children[0].click();
+    assert.deepEqual(shown.at(-1),[0,true]);
+    get("scrub").value="45";get("scrub").oninput();
+    assert.deepEqual(shown.at(-1),[40,true]);
+    get("reel-next").click();
+    assert.equal(shown.at(-1)[0],0);
+    get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
+    assert.equal(get("controls").inert,false);
+  }finally{delete globalThis.document;delete globalThis.window;}
+});

@@ -85,7 +85,7 @@ export function createDecisionRunner(player: number): DecisionRunner {
 
       // (2) OBJECTIVE LIVE — a neutral outpost is up; commit, scout, or ignore. (the commitment call, #5)
       if (!built) {
-        const neutral = g.outposts.filter((a) => a.owner < 0);
+        const neutral = g.outposts.filter((a) => a.owner < 0 && a.ruinedUntil<=g.tick);
         if (neutral.length && lastTag !== "objective") {
           // pick the most valuable, then nearest-to-us as tiebreak
           neutral.sort((a, b) => b.bonus.amount - a.bonus.amount || cheb(a.x, a.y, base.x, base.y) - cheb(b.x, b.y, base.x, base.y));

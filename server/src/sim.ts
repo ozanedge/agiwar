@@ -1,3 +1,5 @@
+import {CAP,LANES,RIVER,depots,newFront,dist,type Front} from "../../shared/front.js";
+import {beforeTick,afterTick,destination} from "./campaign.js";
 // Deterministic, server-authoritative fixed-tick simulation.
 // No Math.random / Date.now inside the tick: all "randomness" is a pure hash of
 // (unitId, tick) so a match is fully reproducible and replayable.
@@ -15,9 +17,6 @@ const DROP_MIN = 7 * GRID_SCALE, DROP_MAX = 16 * GRID_SCALE; // drops land in a 
 const HARVEST_RADIUS = 4 * GRID_SCALE; // a friendly unit (or the base) this close starts the pickup
 const HARVEST_TICKS = 15 * 10; // 15s to complete a pickup once a friendly unit/base is in range
 
-const OUTPOST_CAP = Number(process.env.OUTPOST_CAP ?? 9);
-const OUTPOST_EVERY = Number(process.env.OUTPOST_EVERY ?? 150); // ticks between spawns (~15s)
-const OUTPOST_HP = 120;
 export type Bonus = { income: number; range: number; hp: number; damage: number; armor: number; speed: number };
 
 // Pacing knobs (env-tunable so we can dial feel without code edits).
@@ -39,8 +38,6 @@ const DEFAULT_PROD: Record<DoctrineId, { budgetPct: number; mix: Partial<Record<
   builder: { budgetPct: 10, mix: { humvee: 100 } }, // Builder budget — units hunt outposts
 };
 const DEFAULT_TURRET_BUDGET = 10; // 30+10+15+10 camps + 10 turret = 75 → 25% savings
-const CAPTURE_COST = Number(process.env.CAPTURE_COST ?? 180); // drawn from the bank when a capture completes
-const CAPTURE_TICKS = Number(process.env.CAPTURE_TICKS ?? 60); // ~6s of channeling to claim a neutral outpost
 // Movement/attack cadence and HP/damage are now PER UNIT TYPE (see shared/units.ts):
 // gunner = balanced, tank = strong+slow, humvee = fast+weak. A global SPEED_MULT scales
 // all cadences if we want to slow/speed everything uniformly without touching per-type feel.
@@ -55,15 +52,6 @@ const PACK_RADIUS = 14 * GRID_SCALE; // friendly combatants within this many cel
 const PACK_KEEP = 4 * GRID_SCALE; // a straggler farther than this from the pack center rejoins it
 const SUPPORT_RADIUS = 8 * GRID_SCALE; // a unit rushes to help only allies being attacked THIS close
 const SUPPORT_MEMORY = 14; // ticks an "ally under attack" beacon stays hot after the last shot at it
-// SANDSTORM: a stalemate-breaker. When the map is choked with units (both armies summed), a storm
-// rolls in and scours EVERY unit off the field over SANDSTORM_SECS — production halts, the board
-// clears, both sides rebuild. Bases are untouched. Stops armies ballooning without bound (which also
-// used to choke the renderer) while giving the wipe real in-world drama instead of a silent cap.
-export const SANDSTORM_TRIGGER = Number(process.env.SANDSTORM_TRIGGER ?? 400); // total units that summon the storm
-export const SANDSTORM_SECS = Number(process.env.SANDSTORM_SECS ?? 30);
-const SANDSTORM_TICKS = Math.max(1, Math.round(SANDSTORM_SECS * TICK_HZ));
-const SANDSTORM_KILL_TICKS = Math.max(1, Math.round(SANDSTORM_TICKS * 0.85)); // all units dead by ~85% in, leaving a few seconds of empty howling storm
-const SANDSTORM_COOLDOWN_TICKS = Math.round(20 * TICK_HZ); // breather after a storm before it can recur
 // last tick each unit was fired upon (by an enemy) — lets nearby allies rally to a unit in a fight.
 const underAttack = new Map<number, number>();
 export function supportBeacons() { return [...underAttack.entries()]; }
@@ -119,7 +107,7 @@ export function computeMorale(g: GameState, pi: number): number {
   const p = g.players[pi];
   const own = g.units.filter((u) => u.owner === pi && !UNIT_STATS[u.unit].building);
   const n = own.length;
-  const supply = [g.bases[pi], ...g.outposts.filter((a) => a.owner === pi)].filter(Boolean);
+  const supply = [g.bases[pi], ...g.outposts.filter((a) => a.owner === pi && a.linked)].filter(Boolean);
   let avgDist = 0;
   if (n && supply.length) {
     let s = 0;
@@ -154,8 +142,7 @@ export interface GameState {
   dynFlow: Map<number, { tick: number; dist: Int32Array }>; // cached flow fields toward dynamic goals
   nextUnitId: number;
   nextOutpostId: number;
-  sandstorm: { from: number; until: number } | null; // active board-clearing storm (null = clear skies)
-  sandstormCooldownUntil: number; // tick before which a new storm can't trigger (post-storm breather)
+  front: Front;
 }
 
 /** Sum of bonuses from outposts a player currently controls. */
@@ -164,7 +151,7 @@ export interface GameState {
 // speed come back as MULTIPLIERS (≥1); armor as a damage-REDUCTION fraction (0..cap).
 export function playerBonus(g: GameState, player: number): Bonus {
   const oc: Record<OutpostBonusKind, number> = { income: 0, range: 0, hp: 0, damage: 0, armor: 0, speed: 0 };
-  for (const a of g.outposts) if (a.owner === player) oc[a.bonus.kind]++;
+  for (const a of g.outposts) if (a.owner === player && a.linked) oc[a.bonus.kind]++;
   const inv = g.players[player].invest;
   // investments and captured outposts are SEPARATE diminishing pools that add up — so the upgrade panel
   // (which shows the investment pool alone) reads cleanly from Lv0, while outposts still stack on top.
@@ -238,22 +225,21 @@ export const DEFAULT_ADVISOR_PROMPT =
   "builder so we grab outposts, and bank a little savings. Invest gradually in munitions and plating. " +
   "If our base comes under pressure, shift toward defense and turrets.";
 
-export function newGame(seed = 1): GameState {
+export function newGame(seed = 1, resumeSeed?: number): GameState {
   const bases: BaseState[] = [
     // owner 0 = SW wall (bottom-left), owner 1 = NE wall (top-right) — MUST match baseSpots()
     { owner: 0, x: GRID_W >> 1, y: GRID_H - 5 * GRID_SCALE, hp: BASE_HP, maxHp: BASE_HP },
     { owner: 1, x: GRID_W >> 1, y: 5 * GRID_SCALE, hp: BASE_HP, maxHp: BASE_HP },
   ];
   // pick a terrain seed that keeps the two bases well-connected (no long range/lake walling the field)
-  const mapSeed = pickMapSeed(seed >>> 0, bases);
-  const g: GameState = { tick: 0, seed: mapSeed, units: [], bases, outposts: [], shots: [], deaths: [], drops: [], ufx: [], nextDropId: 1, players: [makePlayer(), makePlayer()], flow: [], passGrid: new Uint8Array(0), dynFlow: new Map(), nextUnitId: 1, nextOutpostId: 1, sandstorm: null, sandstormCooldownUntil: 0 };
+  const mapSeed = resumeSeed ?? pickMapSeed(seed >>> 0, bases);
+  const g: GameState = { tick: 0, seed: mapSeed, units: [], bases, outposts: depots(), shots: [], deaths: [], drops: [], ufx: [], nextDropId: 1, players: [makePlayer(), makePlayer()], flow: [], passGrid: new Uint8Array(0), dynFlow: new Map(), nextUnitId: 1, nextOutpostId: 1, front:newFront(mapSeed) };
   // precompute passability ONCE (terrain w/ cliff slope is costly) — movement + flow read this grid
   const grid = new Uint8Array(GRID_W * GRID_H);
   for (let y = 0; y < GRID_H; y++) for (let x = 0; x < GRID_W; x++) grid[y * GRID_W + x] = terrainAt(x, y, g.seed, GRID_W, GRID_H).passable ? 1 : 0;
   g.passGrid = grid;
-  // final safety net: the coarse vet samples every few cells, so a thin cliff line could still split
-  // the field at full resolution. If the bases are truly disconnected, carve a march lane between them.
-  if (bfsFrom(g, bases[0].x, bases[0].y)[bases[1].y * GRID_W + bases[1].x] >= 1e9) carveCorridor(grid, bases);
+  // Always provide a central access road to the ford, even behind cliffs.
+  carveCorridor(grid,bases);
   g.flow = [computeFlow(g, 0), computeFlow(g, 1)]; // route-around-terrain fields, once per match
   // each base is guarded by two powerful, long-range cannon emplacements (built in, not purchased)
   for (const base of bases) for (const dx of [-5 * GRID_SCALE, 5 * GRID_SCALE]) {
@@ -411,30 +397,19 @@ function stepToBase(g: GameState, u: UnitState, owner: number) {
   if (bx !== u.x || by !== u.y) { u.dx = sign(bx - u.x); u.dy = sign(by - u.y); placeUnit(u, bx, by); } // heading + move (else wait)
 }
 
-const OUTPOST_BONUSES: { kind: OutpostBonusKind; amount: number; label: string }[] = [
-  { kind: "income", amount: 3, label: "+3 ⛃/s" },
-  { kind: "income", amount: 2, label: "+2 ⛃/s" },
-  { kind: "range", amount: GRID_SCALE, label: "+1 unit range" },
-  { kind: "hp", amount: 5, label: "+5 unit HP" },
-  { kind: "damage", amount: 2, label: "+2 attack dmg" },
-];
-
-function spawnOutpost(g: GameState) {
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const r = hash01(g.seed ^ 0x5a17, g.nextOutpostId * 31 + attempt);
-    const r2 = hash01(g.nextOutpostId * 97 + attempt, g.seed ^ 0xa11);
-    const x = Math.round(GRID_W * (0.22 + 0.56 * r)); // mid-map band, away from the bases
-    const y = Math.round(GRID_H * (0.12 + 0.76 * r2));
-    if (!passable(g, x, y)) continue;
-    if (g.outposts.some((a) => cheb(a.x, a.y, x, y) < 14 * GRID_SCALE)) continue; // spread them out
-    const bonus = OUTPOST_BONUSES[Math.floor(hash01(g.nextOutpostId * 7, g.seed) * OUTPOST_BONUSES.length)];
-    g.outposts.push({ id: g.nextOutpostId++, x, y, owner: -1, hp: OUTPOST_HP, maxHp: OUTPOST_HP, bonus, capProgress: 0, capOwner: -1 });
-    return;
+// Rebuild both base fields and discard cached local routes when a bridge changes.
+export function applyBridges(g:GameState){
+  for(const [i,x] of LANES.entries()){
+    for(let y=RIVER-12;y<=RIVER+12;y++)for(let dx=-12;dx<=12;dx++)
+      g.passGrid[y*GRID_W+x+dx]=g.front.bridges[i]?0:1;
   }
+  g.dynFlow.clear();
+  g.flow=[computeFlow(g,0),computeFlow(g,1)];
 }
 
 /** Spawn a unit (camp = doctrine) near base, or place a building (camp = null) at `pos`. */
 export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, type?: UnitType, pos?: { x: number; y: number }): void {
+  if(g.units.length>=CAP && g.units.filter(u=>u.owner===owner).length>=CAP)return;
   // default to the owner faction's unit for this camp role (so omitting `type` is faction-correct)
   if (!type) { const f = g.players[owner]?.faction ?? "anthropic"; type = camp ? FACTION_ROLE_UNIT[f][camp as CampRole] : FACTION_ROLE_UNIT[f].aggressive; }
   const base = g.bases[owner];
@@ -519,6 +494,7 @@ function spawnElite(g: GameState, owner: number, eff: Extract<import("../../shar
   for (let i = 0; i < count; i++) {
     const x = Math.max(0, Math.min(GRID_W - 1, base.x + (i - count / 2) * 2 * GRID_SCALE));
     const y = Math.max(0, Math.min(GRID_H - 1, base.y + dir * 4 * GRID_SCALE));
+    if(g.units.filter(u=>u.owner===owner).length>=CAP)break;
     spawnUnit(g, owner, "aggressive", unit, { x, y });
     const u = g.units[g.units.length - 1];
     u.maxHp = Math.round(u.maxHp * eff.hpMult); u.hp = u.maxHp;
@@ -818,6 +794,7 @@ const airstripOf = (g: GameState, owner: number) => {
 
 function decide(g: GameState, u: UnitState) {
   if ((u.disabledUntil ?? 0) > g.tick) return; // frozen by a Stasis Field — can't move or fire
+  if(u.hp<=0)return;
   const stats = UNIT_STATS[u.unit];
   const period = (n: number) => Math.max(1, Math.round(n * SPEED_MULT));
   const mods = playerMods(g, u.owner);
@@ -826,7 +803,7 @@ function decide(g: GameState, u: UnitState) {
   // exact — a tank with moveEvery 2× a gunner's moves at exactly half a gunner's speed, always).
   //   cells/tick = (GRID_SCALE / moveEvery) × Engines-speedup ÷ (global × doctrine × morale slowdowns)
   const slow = SPEED_MULT * mods.speedMult * moraleSpeedFactor(g.players[u.owner].morale) * (u.slowMult ?? 1);
-  const cellsPerTick = stats.stationary ? 0 : (GRID_SCALE / stats.moveEvery) * bonus.speed / slow;
+  const cellsPerTick = stats.stationary ? 0 : (GRID_SCALE / stats.moveEvery) * bonus.speed / slow * (u.isolated?.74:1) * (stats.flying?1:g.front.weather.speed);
   const acc = ((u as any)._acc || 0) + cellsPerTick;
   const stepBoost = Math.floor(acc); // whole cells to advance this tick (0,1,2…)
   (u as any)._acc = acc - stepBoost; // carry the fraction
@@ -934,6 +911,17 @@ function decide(g: GameState, u: UnitState) {
   const toBase = (owner: number) => { if (canMove) for (let i = 0; i < stepBoost; i++) (fly ? moveToward(g, u, g.bases[owner].x, g.bases[owner].y) : stepToBase(g, u, owner)); };
   const roam = () => { if (canMove) for (let i = 0; i < stepBoost; i++) explore(g, u); };
 
+  // Execute the current maneuver. Retain self-defense and the unit's retreat policy.
+  const waypoint=destination(g,u);
+  if(waypoint && u.hp/u.maxHp>=spec.retreatHealthPct){
+    const foe=!isScout?nearestEnemy(g,u):null;
+    if(foe&&reachTo(u,foe)<=range){atk(foe);return;}
+    if(foe&&dist(foe,waypoint)<45&&reachTo(u,foe)<range+28){mv(foe.x,foe.y);return;}
+    if(dist(u,waypoint)>(fly?16:7))mv(waypoint.x,waypoint.y);
+    else if(fly)roam();
+    return;
+  }
+
   // Builder doctrine: roam to the nearest neutral outpost and claim it (engineers, not fighters)
   if (u.camp === "builder") {
     // engineers, not pacifists: if an enemy is contesting LOCALLY (e.g. another builder fighting over
@@ -946,7 +934,7 @@ function decide(g: GameState, u: UnitState) {
       return;
     }
     let target: Outpost | null = null, td = Infinity;
-    for (const a of g.outposts) if (a.owner < 0) { const d = cheb(u.x, u.y, a.x, a.y); if (d < td) { td = d; target = a; } }
+    for (const a of g.outposts) if (a.owner < 0 && a.ruinedUntil<=g.tick) { const d = cheb(u.x, u.y, a.x, a.y); if (d < td) { td = d; target = a; } }
     if (!target) { roam(); return; } // none known → scout for more
     if (td > 2 * GRID_SCALE) mv(target.x, target.y); // else: hold and channel — the capture pass in step() advances progress
     return;
@@ -1047,11 +1035,11 @@ function attack(g: GameState, u: UnitState, target: Target) {
   const range = Math.max(1, stats.range * b.range + hgBonus(g, u.x, u.y)); // Optics % + high-ground reach
   const falloff = 1 - 0.45 * Math.min(1, dist / range); // 1.0 → ~0.55 across the range band
   const highSteady = 1 + 0.12 * (groundHeight(g, u.x, u.y) - groundHeight(g, target.x, target.y));
-  const hitChance = Math.max(0.1, Math.min(0.98, stats.accuracy * falloff * highSteady * moraleAccFactor(g.players[u.owner].morale)));
+  const hitChance = Math.max(0.1, Math.min(0.98, stats.accuracy * g.front.weather.accuracy * falloff * highSteady * moraleAccFactor(g.players[u.owner].morale)));
   const hit = hash01(u.id + 91, g.tick) < hitChance; // decorrelated from movement/engage rolls
   if (target.unit) underAttack.set(target.unit.id, g.tick); // beacon: this ally is in a fight (hit or not)
   if (hit) {
-    const dmg = stats.dmg * b.damage * (stats.building ? mods.turretDmgMult : mods.dmgMult) * (u.dmgMult ?? 1); // Munitions % + doctrine + elite
+    const dmg = stats.dmg * (u.isolated?.7:1) * b.damage * (stats.building ? mods.turretDmgMult : mods.dmgMult) * (u.dmgMult ?? 1); // Munitions % + doctrine + elite
     // high-ground rule: scale damage by elevation delta, clamped; Highland doctrine amplifies it.
     const dh = (groundHeight(g, u.x, u.y) - groundHeight(g, target.x, target.y)) * mods.highGroundMult;
     const mult = Math.max(HIGH_GROUND_MIN, Math.min(HIGH_GROUND_MAX, 1 + dh * HIGH_GROUND_GAIN));
@@ -1073,6 +1061,8 @@ function attack(g: GameState, u: UnitState, target: Target) {
 
 export function step(g: GameState) {
   g.tick++;
+  if(beforeTick(g))applyBridges(g);
+  for(const p of g.players)if(p.rally&&p.rally.until<=g.tick)p.rally=null;
   // mirror each player's ACTIVE field tactic onto its units (for the client's override ring/label).
   // Persists while fieldOrder is set — incl. units trained later; clears the instant it's cancelled.
   for (const u of g.units) {
@@ -1082,21 +1072,10 @@ export function step(g: GameState) {
     else if (u.overrideUntil) { u.overrideUntil = 0; u.overrideLabel = ""; }
   }
   g.players.forEach((p, i) => (p.resources += INCOME_PER_TICK * playerMods(g, i).incomeMult * playerBonus(g, i).income)); // income (doctrine-scaled × Reactor %)
-  if (g.tick % OUTPOST_EVERY === 0 && g.outposts.length < OUTPOST_CAP) spawnOutpost(g);
-  // SANDSTORM — stalemate-breaker. Once the field is choked with units (both armies summed), a storm
-  // rolls in and scours EVERY unit away over ~SANDSTORM_SECS; production halts until skies clear, then
-  // both sides rebuild from nothing. Each unit bleeds a fixed fraction of its OWN max hp per tick, so
-  // big and small alike are gone by ~85% through (the rest is empty howling wind). Bases are untouched.
-  if (!g.sandstorm && g.tick >= g.sandstormCooldownUntil && g.units.length >= SANDSTORM_TRIGGER) {
-    g.sandstorm = { from: g.tick, until: g.tick + SANDSTORM_TICKS };
-  }
-  if (g.sandstorm) {
-    for (const u of g.units) u.hp -= u.maxHp / SANDSTORM_KILL_TICKS;
-    if (g.tick >= g.sandstorm.until) { g.sandstorm = null; g.sandstormCooldownUntil = g.tick + SANDSTORM_COOLDOWN_TICKS; }
-  }
   // continuous production: each camp trains its unit at its rate (deterministic cadence)
   for (let pi = 0; pi < g.players.length; pi++) {
-    if (g.sandstorm) break; // no reinforcements deploy into the storm
+    let slots=CAP-g.units.filter(u=>u.owner===pi).length;
+    const industry=1+.2*g.outposts.filter(a=>a.owner===pi&&a.linked&&a.facility==="Factory").length;
     const player = g.players[pi];
     const mods = playerMods(g, pi);
     // QUEUED UPGRADE: pause ALL other spending and bank income until we can afford it, then buy.
@@ -1121,15 +1100,16 @@ export function step(g: GameState) {
         if (w <= 0) return;
         const cost = Math.round(UNIT_STATS[u].cost * mods.costMult); // doctrine-scaled train cost
         const spendShare = (pct / 100) * (w / total); // fraction of income on this unit
-        const interval = Math.max(1, Math.round(cost / (INCOME_PER_TICK * spendShare)));
+        const interval = Math.max(1, Math.round(cost / (INCOME_PER_TICK * industry * spendShare)));
         if ((g.tick + ci * 7 + ui * 13) % interval !== 0) return; // stagger camp×unit
-        if (player.resources < cost) return; // bank can't cover it — skip
+        if (slots<=0||player.resources < cost) return;
+        slots--; // bank can't cover it — skip
         player.resources -= cost;
         spawnUnit(g, pi, camp.id, u);
       });
     });
     // turret budget auto-builds a protective turret ring (savings = the unspent remainder)
-    if (player.turretBudget > 0) {
+    if (slots>0 && player.turretBudget > 0) {
       const turretType = FACTION_TURRET[player.faction];
       const tcost = Math.round(UNIT_STATS[turretType].cost * mods.turretCostMult);
       const interval = Math.max(1, Math.round((tcost * 100) / (INCOME_PER_TICK * player.turretBudget)));
@@ -1161,44 +1141,20 @@ export function step(g: GameState) {
   for (const u of g.units) decide(g, u);
   occ = null;
   fireUltimates(g); // ULTIMATES: strikes/spawns/heals — strike kills flow through the casualty pass below
-  // Aircraft repairs can overwrite this tick's damage. Enforce the final
-  // wipe after repairs and ultimate effects, including any late reinforcements.
-  if (g.sandstorm && g.tick - g.sandstorm.from + 1 >= SANDSTORM_KILL_TICKS) {
-    for (const u of g.units) u.hp = 0;
+  for(const u of g.units)if(u.hp<=0){
+    if(!UNIT_STATS[u.unit].building)g.players[u.owner].recentLosses++;
+    g.front.commands[u.owner].lost++;
+    g.front.commands[1-u.owner].kills++;
+    g.deaths.push({ x:u.x,y:u.y,kind:u.unit,owner:u.owner,id:u.id,scale:u.scale });
   }
-
-  // tally casualties this tick → recent losses (drags morale). The sandstorm is an act of nature, not
-  // a defeat — units lost to it don't crater morale (else both armies would rebuild demoralized).
-  if (!g.sandstorm) for (const u of g.units) if (u.hp <= 0 && !UNIT_STATS[u.unit].building) g.players[u.owner].recentLosses += 1;
-  // death FX events (combat only — the sandstorm wipe has its own visual and would spawn hundreds)
-  if (!g.sandstorm) for (const u of g.units) if (u.hp <= 0) g.deaths.push({ x: u.x, y: u.y, kind: u.unit, owner: u.owner, id: u.id, scale: u.scale });
   for (const u of g.units) if (u.hp <= 0) underAttack.delete(u.id); // drop dead units from the support beacons
   g.units = g.units.filter((u) => u.hp > 0);
-  // a sieged outpost reverts to neutral (recapturable) rather than being destroyed
-  for (const a of g.outposts) if (a.owner >= 0 && a.hp <= 0) { a.owner = -1; a.hp = a.maxHp; a.capProgress = 0; a.capOwner = -1; }
-  // TIMED CAPTURE: a neutral outpost is claimed over CAPTURE_TICKS while exactly one player's
-  // builder channels on it (and can afford the cost); progress decays when unattended/contested.
-  for (const a of g.outposts) {
-    if (a.owner >= 0) continue;
-    let chan = -1; // -1 none, -2 contested
-    for (let pi = 0; pi < g.players.length && chan !== -2; pi++) {
-      if (g.players[pi].resources < CAPTURE_COST) continue;
-      if (g.units.some((u) => u.owner === pi && u.camp === "builder" && cheb(u.x, u.y, a.x, a.y) <= 2 * GRID_SCALE)) chan = chan === -1 ? pi : -2;
-    }
-    if (chan >= 0) {
-      a.capOwner = chan;
-      a.capProgress = Math.min(1, a.capProgress + 1 / CAPTURE_TICKS);
-      if (a.capProgress >= 1) { g.players[chan].resources -= CAPTURE_COST; a.owner = chan; a.hp = a.maxHp; a.capProgress = 0; a.capOwner = -1; }
-    } else {
-      a.capProgress = Math.max(0, a.capProgress - 1.5 / CAPTURE_TICKS); // decay faster than it builds
-      if (a.capProgress === 0) a.capOwner = -1;
-    }
-  }
+  afterTick(g,p=>computeVisibleState(g,p).units);
 }
 
 /** Next open turret-ring slot around any of a player's anchors (base + owned outposts). */
 function freeTurretSlot(g: GameState, owner: number): { x: number; y: number } | null {
-  const anchors = [{ x: g.bases[owner].x, y: g.bases[owner].y }, ...g.outposts.filter((a) => a.owner === owner)];
+  const anchors = [{ x: g.bases[owner].x, y: g.bases[owner].y }, ...g.outposts.filter((a) => a.owner === owner && a.linked)];
   for (const anchor of anchors) {
     for (const R of [5 * GRID_SCALE, 8 * GRID_SCALE]) {
       const n = Math.round(R * 1.4);
@@ -1221,7 +1177,7 @@ function pub(u: UnitState): UnitState {
   return {
     id: u.id, owner: u.owner, camp: u.camp, unit: u.unit, dx: u.dx, dy: u.dy, x: u.x, y: u.y,
     hp: u.hp, maxHp: u.maxHp, overrideUntil: u.overrideUntil, overrideLabel: u.overrideLabel,
-    scale: u.scale, disabledUntil: u.disabledUntil, repairing: u.repairing, // elites render bigger; frozen units show a stasis tint; aircraft show a repair cue
+    isolated:u.isolated, scale: u.scale, disabledUntil: u.disabledUntil, repairing: u.repairing, // elites render bigger; frozen units show a stasis tint; aircraft show a repair cue
   };
 }
 
@@ -1234,8 +1190,9 @@ function visionSources(g: GameState, player: number): { x: number; y: number; r:
   const out: { x: number; y: number; r: number }[] = [];
   const b = g.bases[player];
   if (b) out.push({ x: b.x, y: b.y, r: BASE_VISION * vm });
+  for(const a of g.outposts)if(a.linked&&a.owner===player)out.push({x:a.x,y:a.y,r:a.facility==="Radar"?145:54});
   for (const u of g.units) if (u.owner === player) {
-    const r = Math.min(VISION_CAP, (UNIT_STATS[u.unit].range * vr + hgBonus(g, u.x, u.y)) * VISION_MULT) * vm; // high ground sees far
+    const r = Math.min(VISION_CAP, (UNIT_STATS[u.unit].range * vr + hgBonus(g, u.x, u.y)) * VISION_MULT) * vm * g.front.weather.vision; // high ground sees far
     out.push({ x: u.x, y: u.y, r });
   }
   return out;
@@ -1247,7 +1204,7 @@ export function computeVisibleState(g: GameState, player: number): { units: Unit
   return {
     units: g.units.filter((u) => u.owner === player || visible(u.x, u.y)).map(pub),
     bases: g.bases.filter((b) => b.owner === player || visible(b.x, b.y)),
-    outposts: g.outposts.filter((a) => a.owner === player || visible(a.x, a.y)), // neutral/enemy outposts fog-gated
+    outposts: g.outposts, // territory ownership is public, armies remain fog-filtered
   };
 }
 

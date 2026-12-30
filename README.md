@@ -1,11 +1,33 @@
 # AGIWAR friends edition
 
+## River campaign
+
+Win by destroying the enemy HQ or leading with at least 1,200 control points. Each connected site scores once per second. Scoring doubles at three minutes and triples at five minutes or when 320 units are on the field. Ties continue until someone takes the lead. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
+
+Open **Operations** with M. Choose a facility or bridge to focus the camera or give orders. A ground unit captures an uncontested site in 10 seconds, a builder in four. Destroyed sites need 12 seconds to rebuild. Own a continuous path from headquarters to power a site. Oil boosts income, factories improve armor and training, radar provides sight and air defense, and artillery shells visible enemy formations. Losing supply reduces ground movement speed by 26% and damage by 30%. Orange rings identify isolated friendly forces.
+
+A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. Enemy radar, rockets and other air defenses can intercept them. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
+
+## Direct your generals
+
+Type an order to preview the route, then press Enter to send it. White dashes show the main advance and violet marks a diversion. Try these orders.
+
+- Distract east, then flank west with tanks and attack HQ
+- Secure west factory then take east radar then attack HQ
+- Attack HQ and fall back if 3 units die
+
+**Draft plan** suggests editable orders. When a compatible browser already has an available on-device language model, it can translate free text into a selection of legal moves. No model download or external API is required. The built-in planner works in every browser and scores connectivity, sightings, travel and defense. Mercer balances objectives, Reyes retains a reserve and Vance commits faster. Generals can divert around broken crossings or heavy resistance. Use Auto to release a manual operation.
+
+## Watch the battle
+
+Press C to follow engagements or H to return to HQ. Dragging or scrolling releases the camera. After the match, watch a replay, scrub the timeline, jump to a highlight or change playback speed. Replay frames are limited to your side's view and stay in memory. Reloading starts a new recording. Long matches sample older frames more sparsely.
+
 Use **Tactical view** in the top bar for a lightweight map of live positions and shots. **Battle view** switches back. The game switches automatically if the graphics context is lost or multiple frames fail.
 
 Solo battles save in this tab's session storage every five game seconds when storage is available. Reloading the same tab resumes the latest save. Starting a new match clears it. Camera position, explored terrain and pending choice prompts reset on reload. Multiplayer battles use the existing matchmaking rules and do not resume from a local save.
 
 This is a standalone Sites port of AGIWAR. Run `npm ci`, `npm run check`, `npm run build`, `npm test`, then `npm run dev` with Node 24. The local test passphrase appears in scripts/dev.mjs. The production Worker has no password fallback. Configure GAME_PASSWORD as a Sites secret (at least 16 characters), and redeploy after rotating it. That invalidates previous sessions.
 
-The landing page is accessible without a ChatGPT account. All game code, art and match operations require a signed 24-hour invite cookie. The two oldest available players share a match. Each tab gets its own random seat ID. The database assigns the common map, time and order sequence. Browsers run the same rules in dedicated workers. This is designed for friends who trust each other. Browsers receive both players' orders to simulate the same battle, so keep private data out of orders. The server prunes inactive matches and their orders after ten minutes on subsequent joins. Bot matches and keyword processing are entirely local.
+The landing page is accessible without a ChatGPT account. All game code, art and match operations require a signed 24-hour invite cookie. The two oldest available players share a match. Each tab gets its own random seat ID. The database assigns the common map, time and order sequence. Browsers run the same rules in dedicated workers. This is designed for friends who trust each other. Browsers receive both players' orders to simulate the same battle, so keep private data out of orders. The server prunes inactive matches and their orders after ten minutes on subsequent joins. Bot matches and order processing run locally.
 
 This branch contains the standalone Sites edition. The original WebSocket and Render deployment remains on `deploy/render-invite`. The local build works without a Sites account. For a hosted build, use the target project's own `.openai/hosting.json` with the D1 binding named `DB`. Keep that file and production credentials out of Git.
