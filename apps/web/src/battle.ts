@@ -1,3 +1,4 @@
+import {lowFlash} from "./lighting";
 import type { Fx } from "./fx";
 import type { StateMsg } from "../../../shared/types";
 import {BRIDGES,RIVER} from "../../../shared/front";
@@ -18,14 +19,14 @@ export function treadTexture(){
 }
 
 export function riverFlash(fx:Fx,x:number,y:number,gx:number,gy:number,power:number) {
-  if(Math.abs(gy-RIVER)>33)return;
+  if(lowFlash||Math.abs(gy-RIVER)>33)return;
   // A vertical reflection broken up by wavelets. Never paint across the road deck.
   const shore=Math.sign(gy-RIVER)*9+RIVER;
   const mx=gx+Math.max(0,Math.min(21,Math.abs(gy-RIVER)-10));
   if(BRIDGES.slice(0,2).some(l=>Math.abs(mx-l)<9))return;
   const offset=(gx-gy-mx+shore)*4.5;
   for(let i=0;i<9;i++)fx.part({tex:fx.T.glow,x:x-offset+Math.random()*10-5,y:y+(mx+shore-gx-gy)*2.25+i*2-7,
-    s0:(3+Math.random()*12)*power,s1:2,squash:.15,tint:0xff9b35,a0:.7,life:195+Math.random()*260});
+    s0:(3+Math.random()*12)*power,s1:2,squash:.15,tint:0xff9b35,a0:.42,life:195+Math.random()*260});
 }
 
 export function structuralDamage(fx:Fx){

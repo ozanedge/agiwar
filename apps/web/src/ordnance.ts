@@ -1,3 +1,4 @@
+import {lowFlash} from "./lighting";
 // Small procedural source textures shared by Pixi and the independent canvas.
 // Generate once at load. No image downloads or pixel processing during combat.
 const sat=(n:number)=>Math.min(1,Math.max(0,n));
@@ -28,7 +29,7 @@ function noise(seed:number){
     return (grid[c+a]*(1-u)+grid[c+b]*u)*(1-v)+(grid[d+a]*(1-u)+grid[d+b]*u)*v;
   };
 }
-const heat:RGB[]=[[35,27,35],[61,31,29],[141,39,12],[237,67,5],[255,130,8],[255,186,37],[255,228,109],[255,252,207],[255,255,251]];
+const heat:RGB[]=[[35,27,35],[61,31,29],[141,39,12],[237,67,5],[255,130,8],[255,167,35],[255,191,73],[255,207,108],[255,219,145]];
 function plume(seed:number,fire:boolean){
   const n=noise(seed);
   return paint(128,128,(x,y,data,i)=>{
@@ -54,9 +55,9 @@ function plume(seed:number,fire:boolean){
     }
   });
 }
-// Tapered incandescent wake, narrow white filament, bright nose at x = .84.
+// Tapered incandescent wake, narrow colored filament, bright nose at x = .84.
 // Colour falls off faster than intensity as the metal cools at the tail.
-function streak(color:RGB){
+function streak(color:RGB,tip:RGB){
   return paint(192,48,(x,y,data,i)=>{
     const d=(x-.84)*4,h=(y-.5)*2;
     const head=Math.exp(-d*d*19-h*h*11);
@@ -64,7 +65,7 @@ function streak(color:RGB){
     const q=h/(.27+x*.73);
     const core=Math.exp(-q*q*56)*trail;
     const glow=Math.exp(-q*q*4.8)*trail;
-    for(let k=0;k<3;k++)data[i+k]=color[k]+(255-color[k])*sat(core*1.8+head*.97);
+    for(let k=0;k<3;k++)data[i+k]=color[k]+(tip[k]-color[k])*sat(core*1.8+head*.97);
     data[i+3]=255*sat(core*1.6+glow*.56+head*.78);
   });
 }
@@ -73,10 +74,10 @@ function makeArt(){
   return {
     flame:seeds.map(seed=>plume(seed,true)),
     cloud:seeds.map(seed=>plume(seed,false)),
-    shot:streak([255,123,14]),motor:streak([255,66,5]),ion:streak([56,176,255]),
+    shot:streak([255,123,14],[255,207,123]),motor:streak([255,66,5],[255,184,92]),ion:streak([56,157,231],[123,201,230]),
     glow:paint(96,96,(x,y,data,i)=>{
       const d=4*((x-.5)**2+(y-.5)**2);
-      data[i]=255;data[i+1]=91+154*Math.exp(-18*d);data[i+2]=24+231*Math.exp(-40*d);
+      data[i]=255;data[i+1]=91+85*Math.exp(-18*d);data[i+2]=24+59*Math.exp(-40*d);
       data[i+3]=255*Math.exp(-5.3*d);
     })
   };
@@ -98,10 +99,11 @@ export function burst(c:Context,x:number,y:number,r:number,t:number,seed:number,
   const a=ordnance();
   const spread=1-Math.exp(-t*7);
   c.save();
+  const rise=smooth(sat(t/(lowFlash ? .16 : .075)));
   if(!air&&t<.65){
-    stamp(c,a.glow,x,y,3.7*r,.74-t,1.9*r);
+    if(!lowFlash)stamp(c,a.glow,x,y,3.1*r,(.6-t)*rise*.56,1.55*r);
     const radius=r*(.45+2.7*spread);
-    c.globalAlpha=.64*(1-t/.65)**2;
+    c.globalAlpha=(lowFlash ? .24 : .48)*rise*(1-t/.65)**2;
     c.strokeStyle="#ffdda4";c.lineWidth=r*.05;
     c.beginPath();c.ellipse(x,y,radius,radius*.48,0,0,Math.PI*2);c.stroke();
   }
@@ -120,13 +122,14 @@ export function burst(c:Context,x:number,y:number,r:number,t:number,seed:number,
       if(age>=1)continue;
       c.save();c.translate(x+Math.cos(angle)*reach,y+Math.sin(angle)*reach*.6-r*(.12+t*(.9+i*.1)));
       c.rotate(angle+t*(i%2?1:-1));
-      stamp(c,a.flame[i%3],0,0,r*(.4+spread*.54),1-age**1.6);
+      stamp(c,a.flame[i%3],0,0,r*(.4+spread*.54),rise*(1-age**1.6)*(lowFlash ? .42 : .94));
       c.restore();
     }
-    c.globalCompositeOperation="lighter";
-    stamp(c,a.glow,x,y-r*(.2+t),r*1.35,.82-1.45*t);
-    stamp(c,a.glow,x,y-r*.2,r*3.5,1-t*5,r*.2);
-    for(let i=0;i<24;i++){
+    if(!lowFlash){
+      stamp(c,a.glow,x,y-r*(.2+t),r*1.35,rise*(.44-.91*t));
+      stamp(c,a.glow,x,y-r*.2,r*3.1,rise*(.5-t*2),r*.16);
+    }
+    for(let i=0;i<(lowFlash ? 6 : 24);i++){
       const angle=seed+i*2.4,k=t/(.53+(i%6)*.15);
       if(k>=1)continue;
       const speed=r*(1.4+i%4);
@@ -134,7 +137,7 @@ export function burst(c:Context,x:number,y:number,r:number,t:number,seed:number,
       const height=r*(2.1+i%5);
       const sx=x+vx*k,sy=y+vy*k-height*k*(1-k);
       c.save();c.translate(sx,sy);c.rotate(Math.atan2(vy-height*(1-2*k),vx));
-      stamp(c,a.shot,0,0,r*(.48-.31*k),1-k,r*.14);
+      stamp(c,a.shot,0,0,r*(.48-.31*k),rise*(1-k)*(lowFlash ? .48 : .81),r*.14);
       c.restore();
     }
   }
@@ -159,15 +162,14 @@ export function round(c:Context,ax:number,ay:number,bx:number,by:number,k:number
       const sx=ax+dx*v,sy=ay+dy*v-4*v*(1-v)*arc;
       const drift=Math.sin(i*1.63)*3*age;
       stamp(c,a.cloud[i%3],sx,sy+(drift-7*age)*size,(3+8*age)*size,.26*(1-age));
-      if(kind!=="ion"&&age<.34)stamp(c,a.glow,sx,sy,4*size,(.34-age)*1.8);
+      if(!lowFlash&&kind!=="ion"&&age<.34)stamp(c,a.glow,sx,sy,4*size,(.34-age)*1.8);
     }
   }
   c.translate(x,y);
   c.rotate(Math.atan2(vy,dx));
-  c.globalCompositeOperation="lighter";
-  if(kind!=="ion")stamp(c,a.glow,0,0,13*size,.65);
+  if(!lowFlash&&kind!=="ion")stamp(c,a.glow,0,0,12*size,.38);
   const len=Math.min(33*size,length*k+size*6);
-  c.globalAlpha=1;
+  c.globalAlpha=lowFlash ? .65 : .94;
   c.drawImage(a[kind],-.84*len,-7*size,len,14*size);
   c.restore();
 }

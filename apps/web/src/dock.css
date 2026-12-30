@@ -18,9 +18,19 @@ body #app{position:relative;width:100%;height:100dvh;overflow:hidden;display:blo
 #app #topbar #mpct{min-width:0;color:#dff7ef;font-size:12px}
 #app #topbar .mbar{height:8px;min-width:40px;border-radius:2px}
 #app #topbar .tbl{text-shadow:none;letter-spacing:.045em;color:#8eb8b5}
-#app #topbar #credits,#app #topbar #cinema{display:flex;gap:7px;align-items:center;padding:6px 8px}
+#app #topbar #credits,#app #topbar #cinema,#app #topbar #low-flash{display:flex;gap:7px;align-items:center;padding:6px 8px}
 #app #topbar #credits{border-color:transparent;background:none;font:700 16px ui-monospace,monospace}
 #app #credits svg{color:#ffc477}
+#app #topbar #low-flash[aria-pressed=true]{background:#163d40;color:#90e6da;border-color:#58b3a6}
+@media(max-width:1490px){
+  #app #topbar{gap:8px}
+  #low-flash span{display:none}
+}
+@media(max-width:430px){
+  #app #topbar :is(#low-flash,#cinema){padding:5px}
+  #app #topbar #title small,#app #topbar #credits svg{display:none}
+}
+@media(max-width:354px){#app #topbar #title{display:none}}
 #topbar svg,#dock svg{display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
 #dock{position:absolute;bottom:var(--gutter);left:var(--gutter);z-index:3;display:flex;align-items:flex-end;gap:8px;max-width:calc(100% - 182px)}
 #app #dock button{display:flex;align-items:center;justify-content:center;gap:9px;height:46px;padding:0 17px;background:var(--chrome);box-shadow:0 3px 18px #0006;backdrop-filter:blur(14px)}
