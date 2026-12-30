@@ -17,6 +17,23 @@ async function login(mode) {
   for(const part of ['HttpOnly','Secure','SameSite=Lax']) assert.ok(raw.includes(part));
   return raw.split(';')[0];
 }
+test('same-origin browser forms work even when the browser redacts the origin',async()=>{
+  assert.equal((await visit('/')).headers.get('referrer-policy'),'same-origin');
+  const submit=(site,from='null',path='/',password=env.GAME_PASSWORD)=>worker.fetch(new Request(origin+path,{
+    method:'POST',headers:{'Origin':from,'Sec-Fetch-Site':site,'Sec-Fetch-Mode':'navigate'},
+    body:new URLSearchParams({password,mode:'online'})
+  }),env);
+  const response=await submit('same-origin');
+  assert.equal(response.status,303);
+  assert.equal(response.headers.get('location'),'/play');
+  assert.equal((await visit('/play',null,response.headers.get('set-cookie').split(';')[0])).status,200);
+  assert.equal((await submit('same-origin','null','/','invalid')).status,401);
+  assert.equal((await submit('cross-site')).status,403);
+  assert.equal((await submit('same-site')).status,403);
+  assert.equal((await submit('same-origin','https://unrelated.test')).status,403);
+  assert.equal((await submit('same-origin','null','/join')).status,403);
+  assert.equal((await visit('/','password=invalid','','null')).status,403);
+});
 test('invite gate protects client, engine, matches and assets',async()=>{
   assert.match(await (await visit('/')).text(),/Play a friend/);
   assert.equal((await visit('/','password=wrong')).status,401);

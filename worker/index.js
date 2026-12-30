@@ -5,7 +5,7 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const cookie = "__Host-agiwar";
 const headers = {
   "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "same-origin", "X-Robots-Tag": "noindex, nofollow",
   "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' blob: data:; worker-src 'self' blob:; font-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'"
 };
 const reply = (data, status = 200) => Response.json(data, { status, headers });
@@ -72,7 +72,14 @@ export function app(assets, invitation) {
     const url = new URL(req.url), path = url.pathname;
     const post = req.method === "POST";
     if (!post && !["GET","HEAD"].includes(req.method)) return reply({},405);
-    if (post && req.headers.get("Origin") !== url.origin) return reply({},403);
+    if (!post && path==="/favicon.ico") return new Response(null,{status:204,headers});
+    // A form already open under no-referrer can send Origin: null. Require the
+    // browser's same-origin signal in that case, only for this login form.
+    const origin = req.headers.get("Origin");
+    const privateForm = path === "/" && origin === "null" &&
+      req.headers.get("Sec-Fetch-Site") === "same-origin" &&
+      req.headers.get("Sec-Fetch-Mode") === "navigate";
+    if (post && origin !== url.origin && !privateForm) return reply({},403);
     if (!env.GAME_PASSWORD || env.GAME_PASSWORD.length<16) return reply({error:"Invite unavailable"},503);
     const key = await crypto.subtle.importKey("raw",text.encode(env.GAME_PASSWORD),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
     const gate = (message = "",status = 200) => page(invitation.replace("<!--error-->",message),status);
