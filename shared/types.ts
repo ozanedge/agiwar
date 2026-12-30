@@ -241,7 +241,7 @@ export interface FieldGeneralDecision {
 
 /** client -> server commands. Deliberately sparse — this is a low-APM game. */
 export type ClientMsg =
-  | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"; index:number}
+  | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"|"defendHQ"|"attackHQ"|"cancelRally"; index:number}
   | {type:"commander"; name:import("./front").Leader}
   | { type: "command"; text: string } // ONE order broadcast to the whole staff; each commander applies the part relevant to its role
   | { type: "editPrompt"; camp: DoctrineId; prompt: string }

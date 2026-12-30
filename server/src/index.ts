@@ -6,7 +6,7 @@ type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
-import { UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
+import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
 import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
@@ -23,7 +23,7 @@ const DEV_SPAWN = (process.env.DEV_SPAWN ?? "").split(",").map((t) => t.trim()).
 // DEV_ENEMY=… spawns those types for the opponent just beyond the DEV_SPAWN grid (aggressive), so a fight starts at once.
 const DEV_ENEMY = (process.env.DEV_ENEMY ?? "").split(",").map((t) => t.trim()).filter((t) => t in UNIT_STATS) as UnitType[];
 const DOCTRINE_WAIT_MS = Number(process.env.DOCTRINE_WAIT_MS ?? 20_000); // backstop: auto-start if a human hasn't picked a doctrine (client picker is 15s)
-const BUILD_RADIUS = Number(process.env.BUILD_RADIUS ?? 32 * GRID_SCALE); // buildings must be placed within this many tiles of your base
+const BUILD_RADIUS = Number(process.env.BUILD_RADIUS ?? DEFAULT_BUILD_RADIUS); // buildings must be placed within this many tiles of your base
 
 const wallClock = () => gameClock.now;
 
@@ -261,7 +261,13 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     const i=msg.index;
     if(!room.started||!Number.isInteger(i))return;
     let error="";
-    if(msg.action==="demolish"){
+    if(msg.action==="cancelRally"){
+      // The underlying operation and its route are still in effect.
+      g.players[player].rally=null;
+    } else if(msg.action==="defendHQ"||msg.action==="attackHQ"){
+      g.players[player].rally=null;
+      issue(g,player,visible(),msg.action==="defendHQ"?"defend HQ":"attack HQ");
+    } else if(msg.action==="demolish"){
       error=demolish(g,player,i);
       if(!error)applyBridges(g);
     } else if(msg.action==="strike")error=strike(g,player,i);
@@ -296,7 +302,11 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
 
   if (msg.type === "build") {
     const stats = UNIT_STATS[msg.unit];
-    if (!stats || !stats.building||g.units.filter(u=>u.owner===player).length>=CAP) return; // buildings only
+    if (!room.started || msg.unit !== FACTION_TURRET[g.players[player].faction]) return;
+    if (g.units.filter(u=>u.owner===player).length>=CAP) {
+      send(ws,{type:"notice",level:"error",text:"Unit limit reached."});
+      return;
+    }
     const x = Math.round(msg.x), y = Math.round(msg.y);
     if (!(x >= 0 && x < GRID_W && y >= 0 && y < GRID_H)) return;
     if (!isPassable(x, y, g.seed, GRID_W, GRID_H)) {

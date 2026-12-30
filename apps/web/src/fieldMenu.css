@@ -1,0 +1,43 @@
+#field-menu,#field-mark{--signal:#57edd0;position:absolute;z-index:40;pointer-events:none}
+#field-menu[hidden],#field-mark[hidden]{display:none}
+#field-menu[data-tone=enemy],#field-mark[data-tone=enemy]{--signal:#ff8d83}
+#field-menu[data-tone=neutral],#field-mark[data-tone=neutral]{--signal:#ffcb75}
+#field-mark{
+  width:16px;height:16px;border-radius:50%;transform:translate(-50%,-50%);
+  border:2px solid var(--signal);box-shadow:0 0 0 2px #031417bb,inset 0 0 0 1px #03141799;
+  background:radial-gradient(circle,var(--signal) 1.5px,transparent 2px)
+}
+#field-menu{
+  width:min(248px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;
+  box-sizing:border-box;padding:5px;pointer-events:auto;overscroll-behavior:contain;
+  background:linear-gradient(145deg,#10292dfc,#061318fc 76%);color:#ebfcf9;
+  border:1px solid #59958b;border-radius:10px;box-shadow:0 8px 24px #0010116b,0 2px 5px #0006;
+  text-align:left;font:600 14px/1.25 system-ui,sans-serif;letter-spacing:0;text-shadow:none;
+}
+#field-menu>div{margin:0 3px 4px;padding:6px 6px 10px;border-bottom:1px solid #92c3bc35}
+#field-menu strong{display:block;font-size:15px;color:#f1fffd}
+#field-menu small{display:block;color:#abc9c7;font:600 12px/1.3 ui-monospace,monospace}
+#field-menu>div small{color:var(--signal);margin-top:3px}
+#field-menu button{
+  display:grid;grid-template-columns:18px 1fr auto;gap:2px 9px;align-items:center;width:100%;
+  font:inherit;color:inherit;background:transparent;border:0;text-align:left;letter-spacing:0;
+  padding:9px 8px;min-height:38px;border-radius:5px;box-shadow:none;text-shadow:none;
+}
+#field-menu svg{width:17px;height:17px;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#field-menu button:is([data-icon=blast],[data-icon=plane],[data-icon=tower]) small{color:#ffcb75}
+#field-menu button:is([data-icon=blast],[data-icon=attack],[data-icon=plane]) svg{stroke:#ff9d86}
+#field-menu button:is(:hover,:focus-visible):enabled{background:#19504d;cursor:pointer}
+#field-menu button:focus-visible{outline:1px solid #63ffdf;outline-offset:-1px}
+#field-menu button:disabled{opacity:1;cursor:default;color:#92a6a7}
+#field-menu button:disabled svg{stroke:#809898}
+#field-menu em{grid-column:2/-1;font:12px/1.3 system-ui,sans-serif;color:#abc0c1}
+#field-menu button:last-child{border-top:1px solid #92c3bc35;margin-top:3px}
+@media(pointer:coarse){#field-menu button{min-height:44px}}
+
+/* A first-use hint in the empty inspector slot. Never cover the compact dock. */
+@media (pointer:fine){
+  body:not(.cinema,.in-replay) #app[data-layout=panels] #stage:not(.orders-used) #readout:has(>.sub:only-child){
+    display:block;width:auto;background:#061619df;border-color:#4c7979;box-shadow:none
+  }
+  #stage #readout>.sub:only-child{font:500 12px/1.35 system-ui,sans-serif;color:#c4dedd}
+}

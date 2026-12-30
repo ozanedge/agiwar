@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+
+const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
+  export * from "./apps/web/src/fieldOrders";
+  export {menuPosition} from "./apps/web/src/fieldMenu";
+  export {flightHeight} from "./apps/web/src/weapons";
+  export {elevationAt} from "./shared/terrain";
+  export {bridge,depots,hq,newFront,BOMB_COST,DEMO_COST} from "./shared/front";
+  export {session} from "./server/src/session";
+`},bundle:true,loader:{".css":"empty"},format:"esm",define:{"process.env":"{}"},write:false});
+const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const {groundCell,targetAt,fieldOrders,menuPosition,hq,bridge}=api;
+function fixture(){
+  const {commands,...front}=api.newFront(135);
+  return {gridW:520,gridH:800,seed:135,resources:500,you:0,tick:5,faction:"anthropic",units:[],
+    bases:[{...hq(0),owner:0,hp:500,maxHp:500}],outposts:api.depots(),front:{...front,command:commands[0],strength:0}};
+}
+const world=({x,y})=>({x:(x-y)*4.5,y:(x+y)*2.25-api.elevationAt(x,y,135,520,800)});
+const pick=(s,p,tactical=false)=>targetAt(s,world(p),1.2,tactical,()=>undefined);
+const describe=(s,t)=>fieldOrders(s,t,undefined,false);
+const choice=(s,t,icon)=>describe(s,t)?.rows.find(r=>r.icon===icon);
+
+test("terrain inversion, both views, and all four edges at desktop and phone sizes",()=>{
+  const s=fixture();
+  for(const p of [{x:260,y:711},{x:325,y:201},{x:144,y:400},{x:375,y:660}])
+    assert.deepEqual(groundCell(s,world(p)),p);
+  assert.equal(groundCell(s,{x:-4000,y:-1000}),null);
+  for(const simple of [true,false]){
+    assert.equal(pick(s,s.outposts[6],simple).index,6);
+    assert.equal(pick(s,hq(0),simple).kind,"base");
+    assert.notEqual(pick(s,hq(1),simple)?.kind,"base","do not reveal a hidden HQ");
+    assert.equal(pick(s,bridge(1),simple).kind,"bridge");
+    assert.equal(pick(s,bridge(2),simple).kind,"ground","the ford cannot be demolished");
+  }
+  for(const [w,h] of [[360,400],[1100,640]])for(const x of [0,w/2,w])for(const y of [0,h/2,h]){
+    const pt=menuPosition({x,y},w,h,248,280);
+    assert.ok(pt.x>=8&&pt.y>=8&&pt.x+248<=w-8&&pt.y+280<=h-8);
+  }
+});
+
+test("pick a gliding jet at altitude, keep its identity, and drop it when visibility is lost",()=>{
+  const s=fixture(),jet={id:45,unit:"jet",owner:1,x:208,y:480,hp:20,maxHp:23};
+  s.units.push(jet);
+  const rendered=world({x:194,y:490});
+  const t=targetAt(s,{x:rendered.x,y:rendered.y-api.flightHeight("jet")},1,false,()=>rendered);
+  assert.equal(t.id,45);
+  assert.deepEqual(choice(s,t,"inspect").action,{type:"inspect",id:45});
+  jet.y=465;
+  assert.deepEqual(choice(s,t,"flag").action,{type:"setRally",x:208,y:465});
+  const icon=world(jet);icon.y-=api.flightHeight("jet");
+  assert.equal(targetAt(s,icon,1,true,()=>rendered).id,45);
+  s.units.length=0;
+  assert.equal(describe(s,t),null);
+});
+
+test("post ownership, raid availability and bridge control are checked against the current snapshot",()=>{
+  const s=fixture(),a=s.outposts[3],t=pick(s,a);
+  assert.deepEqual(choice(s,t,"flag").action,{type:"front",action:"secure",index:3});
+  assert.equal(choice(s,t,"plane").detail,api.BOMB_COST+" cr");
+  s.resources=0;assert.ok(choice(s,t,"plane").blocked);
+  s.resources=500;s.front.command.nextStrike=s.tick+50;
+  assert.match(choice(s,t,"plane").blocked,/5s/);
+  s.tick+=50;assert.ok(!choice(s,t,"plane").blocked);
+  a.owner=s.you;
+  assert.equal(describe(s,t),null,"a captured site must invalidate the previous order menu");
+  assert.equal(choice(s,pick(s,a),"shield").action.action,"defend");
+  assert.equal(choice(s,pick(s,a),"plane"),undefined);
+  const west=pick(s,bridge(0));
+  assert.ok(choice(s,west,"blast").blocked);
+  s.units=[{...bridge(0),owner:0,unit:"jet"}];
+  assert.ok(choice(s,west,"blast").blocked);
+  s.units[0].unit="tank";
+  assert.ok(!choice(s,west,"blast").blocked);
+  assert.equal(choice(s,west,"blast").detail,api.DEMO_COST+" cr");
+  s.front.bridges[0]=150;
+  assert.ok(choice(s,west,"blast").blocked);
+});
+
+test("rally, cancel, HQ, automatic command and both turret types execute in the game session",async()=>{
+  for(const faction of ["anthropic","openai"]){
+    const events=[],session=api.session(732,10000,0,true,e=>events.push(e));
+    await session.local({type:"chooseArmyDoctrine",id:"balanced",faction});
+    const s=events.findLast(m=>m.type==="state"),g=session.room.game;
+    g.players[0].resources=s.resources=500;
+    const t={kind:"ground",point:{x:288,y:745}};
+    const order=g.front.commands[0].order;
+    await session.local(choice(s,t,"flag").action);
+    assert.deepEqual(g.players[0].rally,{...t.point,until:g.tick+300});
+    s.rally=t.point;
+    await session.local(choice(s,t,"resume").action);
+    assert.equal(g.players[0].rally,null);
+    assert.equal(g.front.commands[0].order,order);
+    s.rally=null;
+    for(const owner of [0,1]){
+      const point=hq(owner);
+      if(owner)s.bases.push({...point,owner,hp:500,maxHp:500});
+      await session.local(choice(s,{kind:"base",point,owner},owner?"attack":"shield").action);
+      const plan=g.front.commands[0].order;
+      assert.equal(plan.focus,owner?-3:-2);
+      assert.ok(plan.manual);
+      s.front.command.order=plan;
+      await session.local(choice(s,t,"resume").action);
+      assert.equal(g.front.commands[0].order.manual,false);
+    }
+    const row=choice(s,t,"tower");
+    assert.ok(!row.blocked,row.blocked);
+    assert.equal(row.action.unit,faction==="anthropic"?"turret":"nod_turret");
+    await session.local(row.action);
+    assert.equal(g.units.at(-1).unit,row.action.unit);
+    assert.equal(g.players[0].resources,500-parseInt(row.detail));
+    const count=g.units.length;
+    await session.local({...row.action,unit:"baseturret"});
+    assert.equal(g.units.length,count);
+    assert.ok(choice(s,{kind:"ground",point:{x:200,y:210}},"tower").blocked);
+  }
+});

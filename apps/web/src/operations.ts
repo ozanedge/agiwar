@@ -32,7 +32,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -151,7 +151,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const w=stage.clientWidth/2,h=stage.clientHeight/2;
     move({x:w-z*((w-c.x)/c.zoom*(1-gain)+x*gain),y:h-z*((h-c.y)/c.zoom*(1-gain)+y*gain),zoom:z});
   }
-  let pendingRaid=false, riding:Flight|null=null,framing=1.45;
+  let pendingRaid:"map"|"field"|null=null, riding:Flight|null=null,framing=1.45;
   function director(on:boolean){
     riding=null;
     watch=on;lastSwap=-100;target=null;
@@ -206,14 +206,21 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(key==="c")director(!watch);
     if(key==="h")$("home-camera").click();
   });
+  function order(msg:Extract<ClientMsg,{type:"front"}>){
+    if(msg.action==="strike"){
+      if(pendingRaid)return;
+      pendingRaid=dialog.open?"map":"field";
+    }
+    send(msg);
+  }
   function action(action:"defend"|"secure"|"strike"|"demolish"|"auto"){
-    send({type:"front",action,index:selected>=8?selected-8:selected});
+    order({type:"front",action,index:selected>=8?selected-8:selected});
     $("op-result").textContent="Order relayed";
   }
   $("op-action").onclick=()=>action(selected>=8?"demolish":state?.outposts[selected]?.owner===state?.you?"defend":"secure");
   $("op-bomb").title="Launch and follow the bomber. Pan or zoom to release the camera.";
-  $("op-bomb").onclick=()=>{pendingRaid=true;action("strike");update();};
-  dialog.addEventListener("close",()=>{pendingRaid=false;});
+  $("op-bomb").onclick=()=>{action("strike");update();};
+  dialog.addEventListener("close",()=>{if(pendingRaid==="map")pendingRaid=null;});
   $("op-auto").onclick=()=>action("auto");
   $("op-see").onclick=()=>{
     if(!state)return;
@@ -255,7 +262,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       action.textContent=node.owner===p?"Defend":"Secure";
       action.disabled=false;
       bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
-      bomb.disabled=pendingRaid||ruined||node.owner===p||cmd.nextStrike>s.tick||s.resources<BOMB_COST;
+      bomb.disabled=!!pendingRaid||ruined||node.owner===p||cmd.nextStrike>s.tick||s.resources<BOMB_COST;
     }else{
       const i=selected-8,down=f.bridges[i];
       $("site-name").textContent=flank(i)+" Bridge";
@@ -273,11 +280,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     state=s;stamp=performance.now();
     if(s.seed!==seed)buildMap(s);
     const own=s.front.flights.find(f=>!f.shell&&f.owner===s.you);
-    if(pendingRaid&&dialog.open&&own){
+    if(pendingRaid&&own){
       // Wait for the simulation to accept the order. A refused strike leaves
       // the map open so the player can see the reason and pick another site.
-      pendingRaid=false;
-      dialog.close();
+      if(pendingRaid==="map")dialog.close();
+      pendingRaid=null;
       riding=own;
       $("director").setAttribute("aria-pressed","true");
       $("director").textContent="Following";
@@ -384,5 +391,10 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const c=camera();
     fx(ms,state,c.x,c.y,c.zoom,marks,tactical,subtick);
   }
-  return {frame,receive,results,choose,notice:(text:string)=>{pendingRaid=false;if(dialog.open)$("op-result").textContent=text;}};
+  return {
+    frame,receive,results,choose,order,
+    manual:()=>director(false),
+    raidPending:()=>!!pendingRaid,
+    notice:(text:string)=>{pendingRaid=null;if(dialog.open)$("op-result").textContent=text;}
+  };
 }

@@ -10,6 +10,8 @@ A connected bridgehead or nearby ground force lets you spend 110 credits to demo
 
 ## Battlefield controls
 
+- **Right-click the battlefield** or press and hold on a touchscreen for orders. Choose a 30-second rally or build a turret near HQ. Right-click a unit to inspect it, or select a facility, bridge or HQ for orders specific to that location. The menu shows costs before you commit. Escape or a click outside dismisses it.
+
 - Budget and upgrades stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
 - Press **F** or select **Low flash** in the top bar for softer beams, fewer sparks and reduced impact glare. This follows the system reduced-motion preference until you make a choice. The browser remembers your choice where local storage is available.
 - Press **I** to hide the controls for an immersive view. Press I or Escape to restore them. The battle keeps running while the controls are hidden. Press C to follow the action automatically.
