@@ -31,7 +31,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -141,7 +141,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       btn.setAttribute("aria-pressed",String(i===selected));
     });
   }
-  function focus(a:Point,zoom=1.15,gain=1){
+  function focus(a:Point,zoom=1.75,gain=1){
     if(!state)return;
     const c=camera(),z=c.zoom+(zoom-c.zoom)*gain;
     const y=(a.x+a.y)*2.25-elevationAt(a.x,a.y,state.seed,state.gridW,state.gridH);
@@ -150,7 +150,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const w=stage.clientWidth/2,h=stage.clientHeight/2;
     move({x:w-z*((w-c.x)/c.zoom*(1-gain)+x*gain),y:h-z*((h-c.y)/c.zoom*(1-gain)+y*gain),zoom:z});
   }
-  let pendingRaid=false, riding:Flight|null=null;
+  let pendingRaid=false, riding:Flight|null=null,framing=1.45;
   function director(on:boolean){
     riding=null;
     watch=on;lastSwap=-100;target=null;
@@ -159,14 +159,24 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   }
   function follow(s:StateMsg){
     const since=s.tick-lastSwap;
-    if(target&&since>=0&&since<43)return;
+    if(target&&since>=0&&since<39)return;
     const big=s.front.command.reports.find(e=>e.weight>=4&&s.tick-e.tick<24);
-    const fire=s.shots.map(a=>({x:a.bx,y:a.by}));
-    const clash=fire.concat(s.deaths).slice(0,36);
+    const clash:Point[]=[...s.shots.map(a=>({x:a.bx,y:a.by})),...s.deaths].slice(0,36);
     const intensity=(a:Point)=>clash.filter(b=>dist(a,b)<66).length;
     const siege=s.outposts.find(a=>a.capProgress>.15);
     const vanguard=s.units.filter(u=>u.owner===s.you).sort((a,b)=>dist(a,hq(1-s.you))-dist(b,hq(1-s.you)))[0];
-    target=big??s.front.flights[0]??clash.sort((a,b)=>intensity(b)-intensity(a))[0]??siege??vanguard??hq(s.you);
+    const focal=big??s.front.flights[0]??clash.sort((a,b)=>intensity(b)-intensity(a))[0]??siege??vanguard??hq(s.you);
+    // Fit both ends of nearby volleys. Hold the framing between cuts so gaps in fire
+    // don't pump the zoom. Every subject comes from the player's visible snapshot.
+    const points:Point[]=[focal];
+    for(const a of s.shots.slice(0,36)){
+      if(dist(focal,{x:a.bx,y:a.by})<=46)points.push({x:a.ax,y:a.ay},{x:a.bx,y:a.by});
+    }
+    const u=points.map(a=>(a.x-a.y)*4.5),v=points.map(a=>(a.x+a.y)*2.25);
+    const left=Math.min(...u),right=Math.max(...u),top=Math.min(...v),bottom=Math.max(...v);
+    target={x:(left+right)/18+(top+bottom)/9,y:(top+bottom)/9-(left+right)/18};
+    framing=Math.max(.65,Math.min(big?2.08:points.length>1?1.85:1.46,
+      stage.clientWidth/(right-left+260),stage.clientHeight/(bottom-top+212)));
     lastSwap=s.tick;
   }
   function choose(i:number){
@@ -184,7 +194,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   for(const id of ["ops-open","control-score","scope","dispatch"])$(id).onclick=toggle;
   $("close-map").onclick=()=>dialog.close();
   $("director").onclick=()=>director(!watch&&!riding);
-  $("home-camera").onclick=()=>{if(state){director(false);focus(hq(state.you),1);}};
+  $("home-camera").onclick=()=>{if(state){director(false);focus(hq(state.you),1.36);}};
   stage.addEventListener("pointerdown",e=>{if(e.target instanceof HTMLCanvasElement&&e.target!==mini)director(false);});
   stage.addEventListener("wheel",()=>director(false),{passive:true});
   window.addEventListener("keydown",e=>{
@@ -227,8 +237,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("conditions").textContent=timeCode(s.tick)+"  "+f.weather.light+(f.weather.rain?" / Rain":"");
     $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
     const op=preview??cmd.order;
-    $("dispatch").querySelector("b")!.textContent=(preview?"PREVIEW":cmd.leader.toUpperCase())+"   /   "+(op?.title??"Secure territory");
-    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):s.rally?"Rally in effect":cmd.reports[0]?.text??"Open the map for orders";
+    $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
+    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):s.rally?"Rally in effect":op?.title??cmd.reports[0]?.text??"Open the map for orders";
+    $("dispatch").title=cmd.reports[0]?.text??"Open Operations";
     drawMap(s,mini,false);
     if(!dialog.open)return;
     drawMap(s,atlas,true);
@@ -366,7 +377,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
         target=raid;lastSwap=tick;
       }else{
         follow(s);
-        if(target)focus(target,s.shots.length>0?1.3:.92,1-Math.exp(-dt/400));
+        if(target)focus(target,framing+.055*Math.min(1,Math.max(0,tick-lastSwap)/39),1-Math.exp(-dt/415));
       }
     }
     const c=camera();

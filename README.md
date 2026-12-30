@@ -8,6 +8,13 @@ Open **Operations** with M. Choose a facility or bridge to focus the camera or g
 
 A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. The camera follows a confirmed raid through the bomb drop or interception. Pan or zoom to take control immediately. Enemy radar, rockets and other air defenses can intercept the bomber. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
 
+## Battlefield controls
+
+- Use **Orders** (O), **Budget** (B) or **Artifacts** (A) to open a drawer. Select it again, click the battlefield or press Escape to close it. The commander's portrait opens Operations (M).
+- Press **I** to hide the controls for an immersive view. Press I or Escape to restore them. The battle keeps running while the controls are hidden. Press C to follow the action automatically.
+- A cyan beacon marks a friendly unit and red marks an enemy. Damaged units show health bars. Hover over or pin a unit to inspect it at full health.
+- The terrain uses the same seeded elevation and crossing coordinates as the simulation. New terrain materials, structure and portrait sprites are bundled in the invite-protected WebP atlases. The art and weather effects are visual only.
+
 ## Direct your generals
 
 Type an order to preview it, then press Enter to send it. Open **Operations** to see supply lines and routes. White dashes show the main advance and violet dashes show a diversion. Try these orders.

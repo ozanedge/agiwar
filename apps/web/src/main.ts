@@ -1,7 +1,11 @@
+import { riverFlash, structuralDamage, treadTexture } from "./battle";
+import { loadArt, valley } from "./landscape";
+import { monuments, riverDecks } from "./scenery";
 import { drawRadar } from "./radar";
 import { WEAPONS, weaponOf, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
 import {operations} from "./operations";
+import {commandDock} from "./dock";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
@@ -9,7 +13,7 @@ import { Application, Assets, Container, Graphics, Rectangle, RenderTexture, Spr
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
 import { UNIT_STATS, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
 import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
-import { heightAt, elevationAt, elevFromHeight, kindOf, highGroundBonus, CLIFF_SLOPE, type TerrainKind } from "../../../shared/terrain.js";
+import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
 import { ARTIFACTS, ULTIMATES, ultimateFor } from "../../../shared/ultimates.js";
 import { Fx, RAMP } from "./fx";
 
@@ -39,6 +43,7 @@ let hovered: UnitState | null = null;
 let pinned: UnitState | null = null; // click-to-inspect: persists until you click elsewhere
 let unitTapped = false; // set when a unit was just clicked, so the map click-handler doesn't unpin
 
+const texturesReady=Promise.all([loadArt("alpine"),loadArt("valley")]);
 const app = new Application();
 await app.init({ autoStart: false, background: 0x02060a, resizeTo: stage, antialias: true, resolution: Math.min(1.5, window.devicePixelRatio || 1), autoDensity: true });
 stage.appendChild(app.canvas);
@@ -82,6 +87,7 @@ const entityLayer = new Container(); // bases + units, painter-sorted
 entityLayer.sortableChildren = true;
 const fxLayer = new Graphics(); // debris shards + contrails (vector), drawn above units
 const fx = new Fx();              // sprite particle engine: fire, smoke, sparks, tracers, beams, scorch (fx.ts)
+const tread=treadTexture(),damage=structuralDamage(fx);
 const ufxG = new Graphics(); ufxG.blendMode = "add"; // ultimate-strike FX, additive so it reads as light
 const terrainBright = new Sprite(); // full-bright baked terrain, drawn DIRECTLY (no mask)
 // Soft fog WITHOUT masking the (map-sized) terrain. Masking a huge sprite renders it through a
@@ -106,7 +112,7 @@ const softTex = (() => {
   return Texture.from(c);
 })();
 const FADE = 1.55; // oversize each blob so sight still reaches ~R despite the long inward fade
-const FOG_TINT = 0x02060a; // overlay color (matches the canvas bg → seamless in unexplored areas)
+const FOG_TINT = 0x05131e; // cool shadow outside friendly sight
 const MEM_BRIGHT = 0.62; // explored-but-unseen terrain brightness (the rest = fog tint)
 const visScene = new Container(), expScene = new Container(); // off-screen blob scenes (→ visRT/expRT)
 visScene.scale.set(1 / FOG_RES); expScene.scale.set(1 / FOG_RES);
@@ -118,7 +124,10 @@ let fogOX = 0, fogOY = 0;
 const nightShade=new Sprite(Texture.WHITE);
 nightShade.tint=0x061440;
 nightShade.alpha=0;
-world.addChild(terrainBright, fx.ground, fogSprite, entityLayer, nightShade, fx.smoke, fxLayer, fx.fire, fx.glow, ufxG); // scorch sits under the fog so it dims with it
+const [atlas,materials]=await Promise.race([texturesReady,new Promise<null[]>(resolve=>setTimeout(()=>resolve([null,null]),10000))]);
+const landmark=monuments(atlas);
+const decks=riverDecks(materials);
+world.addChild(terrainBright, decks.root, fx.ground, fogSprite, entityLayer, nightShade, fx.smoke, fxLayer, fx.fire, fx.glow, ufxG); // scorch sits under the fog so it dims with it
 function blobScale(sp: Sprite, gx: number, gy: number, R: number) {
   sp.position.set(isoX(gx, gy) - fogOX, isoY(gx, gy) - fogOY); // world px relative to terrain origin
   sp.scale.set((R * TILE_W * 2 * FADE) / SOFT_PX, (R * TILE_H * 2 * FADE) / SOFT_PX); // iso-squashed disc
@@ -159,71 +168,20 @@ function tint(hex: number, f: number): number {
   else { r *= 1 + f; g *= 1 + f; b *= 1 + f; }
   return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b);
 }
-// darker, desaturated/teal-shifted terrain so neon units + cyan HUD pop on top
-const KIND_COLOR: Record<TerrainKind, number> = { water: 0x06303d, sand: 0x5b5638, grass: 0x163a2a, highland: 0x2b3a28, rock: 0x5c564d }; // rock = warm stone-grey (was bluish)
-const elevAt = elevationAt; // cheap render-lift lookup (no cliff slope sampling)
-// Decorative landscape continued BEYOND the playable grid: the terrain extends EDGE_MARGIN fine cells
-// past every edge and ramps up into an encircling mountain range (EDGE_RISE added to height at the
-// rim), so there's no hard diamond cutoff. Units never reach it; it stays permanently under the
-// shroud, hazing into the background instead of stopping at a crisp line.
-const EDGE_MARGIN = 56;
-const EDGE_RISE = 1.2;
-
+const elevAt = elevationAt;
 let terrainKey = "";
 let terrainTex: import("pixi.js").Texture | null = null;
 const exploredCoarse = new Set<number>(); // coarse cells whose vision is already stamped into expMask
 
-// Bake the ENTIRE map's terrain ONCE into a single texture (top faces + side walls on raised
-// ground). Painter-ordered by (gx+gy) so nearer tiles overlap correctly. Sheen/decoration are
-// dropped — invisible at this tile size and far too many polys at 16× density. The two terrain
-// sprites then just sample this texture (cheap), masked by vision — no per-tick tile redraw.
 function bakeTerrain(seed: number, W: number, H: number) {
-  const g = new Graphics();
-  // precompute height + smooth elevation once over the playable grid PLUS an EDGE_MARGIN rim. Cells
-  // outside the grid ramp up into an encircling range (the noise is continuous, so it joins seamlessly).
-  const M = EDGE_MARGIN, WX = W + 2 * M, HX = H + 2 * M, N = WX * HX, Hh = new Float32Array(N), E = new Float32Array(N);
-  const outset = (x: number, y: number) => Math.max(x < 0 ? -x : x >= W ? x - (W - 1) : 0, y < 0 ? -y : y >= H ? y - (H - 1) : 0);
-  for (let ly = 0; ly < HX; ly++) for (let lx = 0; lx < WX; lx++) {
-    const x = lx - M, y = ly - M;
-    let h = heightAt(x, y, seed, W, H);
-    const o = outset(x, y);
-    if (o > 0) { const t = Math.min(1, o / M); h += t * t * EDGE_RISE; } // rise into the rim range
-    const i = ly * WX + lx; Hh[i] = h; E[i] = elevFromHeight(h);
-  }
-  const half = TILE_W / 2, hh = TILE_H / 2, D = GRID_SCALE;
-  // index by WORLD cell (x,y), clamped into the [-M, W-1+M] × [-M, H-1+M] extended range
-  const li = (x: number, y: number) => { const lx = x + M, ly = y + M; return (lx < 0 ? 0 : lx >= WX ? WX - 1 : lx) + (ly < 0 ? 0 : ly >= HX ? HX - 1 : ly) * WX; };
-  const eAt = (x: number, y: number) => E[li(x, y)];
-  const hgt = (x: number, y: number) => Hh[li(x, y)];
-  for (let d = 0; d <= (WX - 1) + (HX - 1); d++) {
-    for (let lx = Math.max(0, d - (HX - 1)); lx <= Math.min(WX - 1, d); lx++) {
-      const ly = d - lx, gx = lx - M, gy = ly - M, i = ly * WX + lx, h = Hh[i], e = E[i];
-      const kind = kindOf(h);
-      // steep land = impassable cliff → render as bare rock
-      const slope = Math.max(Math.abs(hgt(gx + D, gy) - hgt(gx - D, gy)), Math.abs(hgt(gx, gy + D) - hgt(gx, gy - D))) / (2 * D);
-      const blocked = kind === "rock" || (kind !== "water" && slope > CLIFF_SLOPE); // never true for water
-      const baseCol = blocked ? KIND_COLOR.rock : KIND_COLOR[kind];
-      // smooth hill-shade: surface descending toward the camera catches light, up-slopes shade (gentle)
-      const shade = Math.max(-0.16, Math.min(0.16, ((eAt(gx - 1, gy) + eAt(gx, gy - 1)) / 2 - e) * 0.13));
-      let col = tint(baseCol, shade);
-      // RIM SHROUD: bake the fade into the decorative margin so it hazes into the background no matter
-      // what live vision does (the dynamic fog can't darken this thin a band — sight bleeds across it).
-      const o = outset(gx, gy);
-      if (o > 0) { const t = Math.min(1, o / M); col = lerpColor(col, FOG_TINT, t * t * (3 - 2 * t)); }
-      const cx = isoX(gx, gy), cy = isoY(gx, gy) - e, baseY = isoY(gx, gy);
-      // side faces fill ONLY the drop to the downhill front neighbors — seamless on gentle slopes,
-      // tall on steep ground (no stair-step columns to a flat baseline).
-      const eFL = eAt(gx, gy + 1), eFR = eAt(gx + 1, gy);
-      if (e - eFL > 0.4) g.poly([cx - half, cy, cx, cy + hh, cx, baseY + hh - eFL, cx - half, baseY - eFL]).fill(tint(col, -0.28));
-      if (e - eFR > 0.4) g.poly([cx + half, cy, cx, cy + hh, cx, baseY + hh - eFR, cx + half, baseY - eFR]).fill(tint(col, -0.15));
-      g.poly([cx, cy - hh, cx + half, cy, cx, cy + hh, cx - half, cy]).fill(col); // top
-    }
-  }
-  const b = g.getLocalBounds();
-  if (terrainTex) terrainTex.destroy(true);
-  terrainTex = app.renderer.generateTexture({ target: g, resolution: 1 });
-  terrainBright.texture = terrainTex; terrainBright.position.set(b.minX, b.minY);
-  g.destroy();
+  const landscape=valley(seed,W,H,atlas,materials);
+  const b={minX:landscape.minX,minY:landscape.minY,width:landscape.canvas.width,height:landscape.canvas.height};
+  if(terrainTex)terrainTex.destroy(true);
+  terrainTex=Texture.from(landscape.canvas);
+  terrainBright.texture=terrainTex;
+  terrainBright.position.set(b.minX,b.minY);
+  // Only geography shows faintly through the shroud. The server still filters contacts.
+  fogSprite.alpha=.79;
   // (re)create the fog RenderTextures sized to the terrain bounds (downscaled by FOG_RES). These are
   // FIXED-size and zoom-independent — the source of the soft fade, never a per-zoom intermediate.
   fogOX = b.minX; fogOY = b.minY;
@@ -293,9 +251,10 @@ const cam = { scale: 1 };
 function centerOnBase(s: StateMsg) {
   const mine = s.bases.find((b) => b.owner === s.you) ?? s.bases[0];
   if (!mine) return;
-  cam.scale = 1; world.scale.set(1);
-  world.x = app.screen.width / 2 - isoX(mine.x, mine.y);
-  world.y = app.screen.height / 2 - isoY(mine.x, mine.y);
+  cam.scale = Math.max(.92,Math.min(1.7,app.screen.width/990));
+  world.scale.set(cam.scale);
+  world.x = app.screen.width*(s.you ? .67 : .33) - isoX(mine.x, mine.y)*cam.scale;
+  world.y = app.screen.height*(s.you ? .42 : .63) - (isoY(mine.x, mine.y)-25)*cam.scale;
 }
 let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
 app.canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = downX = e.clientX; lastY = downY = e.clientY; unitTapped = false; });
@@ -329,6 +288,7 @@ app.canvas.addEventListener("dblclick", (e) => {
 // ---- networking ----
 let engine: Worker;
 function disconnected(reason:string) {
+  dock.finish();
   hideMatchmaking();
   const el=document.getElementById("endscreen")!;
   el.innerHTML='<div class="big">Match ended</div><div class="end2"></div><div class="endbtns"><button id="rejoin">Play again</button></div>';
@@ -621,7 +581,6 @@ function drawUfx(s: StateMsg, now: number) {
 }
 
 function sendCmd(cmd: unknown) { engine?.postMessage(cmd); }
-connect();
 
 interface Proj {
   w: Weapon; wc: WClass; ax: number; ay: number; bx: number; by: number; t0: number; travel: number; hit: boolean; seed: number;
@@ -759,6 +718,15 @@ function spawnShots(s: StateMsg) {
     if (Math.max(x1,x2)<-pad || Math.min(x1,x2)>app.screen.width+pad ||
         Math.max(y1,y2)<-pad || Math.min(y1,y2)>app.screen.height+pad) continue;
     const wc = weaponOf(sh.kind), w = WEAPONS[wc];
+    if(wc==="cannon"||wc==="heavy"||wc==="artillery"){
+      // Identify the firing chassis from the snapshot. Shots carry a launch cell, not an id.
+      let best:UnitView|undefined,distance=5;
+      for(const v of unitViews.values())if(v.u.owner===sh.owner&&v.u.unit===sh.kind&&v.holder.visible){
+        const d=Math.abs(sh.ax-v.u.x)+Math.abs(sh.ay-v.u.y);
+        if(d<distance){distance=d;best=v;}
+      }
+      if(best)best.kick={start:now,angle:Math.atan2(y2-y1,x2-x1),power:wc==="cannon"?1:1.45};
+    }
     const cells = Math.max(Math.abs(sh.ax - sh.bx), Math.abs(sh.ay - sh.by));
     const fam = famOf(sh.kind);
     // muzzle offset: baked sprites carry the exact 3D muzzle anchor; legacy art uses the per-family reach
@@ -770,7 +738,7 @@ function spawnShots(s: StateMsg) {
     if (bm) {
       const { lift, sc } = unitDims({ unit: sh.kind, scale: sh.scale } as StateMsg["units"][number]), hs = sh.scale ?? 1;
       const p = projModel(bm[0], bm[1], bm[2], Math.atan2(sh.by - sh.ay, sh.bx - sh.ax), sc);
-      mox = p.x * hs; moy = (p.y - lift) * hs;
+      mox = p.x * hs * 1.14; moy = (p.y * 1.14 - lift) * hs;
     }
     const air = targetLift(sh.tid != null ? byId.get(sh.tid) : undefined);
     const sc = Math.min(2.2, sh.scale ?? 1);
@@ -791,6 +759,10 @@ function releaseProj(p: Proj) { if (p.head) fx.give(p.head); if (p.glowS) fx.giv
 function impact(p: Proj, x: number, y: number) {
   const w = p.w, air = p.hit && p.air > 0;
   if (w.boom > 0) {
+    if(!air&&w.boom>.6){
+      riverFlash(fx,x,y,p.bx,p.by,w.boom*p.sc);
+      fx.light(x,y,64*w.boom*p.sc,0xff993c,315,.34+.34*(latestState?.front.weather.night??0));
+    }
     if (p.hit) fx.explosion(x, y + (air ? p.air : 0), w.boom * p.sc, { air, z: air ? p.air : 0, ramp: p.wc === "rail" ? RAMP.plasma : p.wc === "obelisk" ? RAMP.red : undefined });
     else fx.explosion(x, y, w.boom * 0.7 * p.sc, { smoke: 0.7, sparks: 0.5 });
   } else if (p.wc === "flame") {
@@ -805,6 +777,10 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
   if (!p.fired) { // muzzle flash (+ the beam itself for instant energy weapons)
     p.fired = true;
     const dir = Math.atan2(ey - sy, ex - sx);
+    if(w.flash>.64){
+      fx.light(sx,sy+8,45*w.flash*p.sc,0xffae55,140,.28+.37*s.front.weather.night);
+      riverFlash(fx,sx,sy,p.ax,p.ay,w.flash*.72);
+    }
     fx.muzzle(sx, sy, dir, w.flash * p.sc, { smoke: w.smoke, blast: w.blast, color: w.beam ? w.tracer : undefined });
     if (w.beam) {
       fx.beam(p.wc === "tesla" ? "tesla" : p.wc === "rail" ? "rail" : "laser", sx, sy, ex, ey, w.tracer, (w.beamW ?? 1.5) * p.sc, w.beam);
@@ -874,7 +850,8 @@ function vapor(p:Proj,x:number,y:number,rocket:boolean) {
   if(p.lastX!=null&&distance<(rocket?4:7))return;
   const count=Math.min(7,Math.max(1,Math.ceil(distance/(rocket?6:10))));
   for(let i=0;i<count;i++){
-    const bx=x-dx*i/count,by=y-dy*i/count;
+    const twist=rocket?Math.sin(p.seed+(x+y)*.21-i*1.5)*1.75:0;
+    const bx=x-dx*i/count-twist*.5,by=y-dy*i/count+twist;
     fx.smokePuff(bx,by,p.sc*(rocket?.88:.55),{vx:Math.sin(p.seed+bx)*4,vy:0,vz:6,
       life:rocket?960:490,dark:false,a:rocket?.5:.24});
     if(rocket)fx.part({tex:fx.T.glow,x:bx,y:by,life:156,s0:3*p.sc,s1:.6*p.sc,
@@ -892,6 +869,8 @@ function drawRocketHead(p:Proj,x:number,y:number,ang:number,now:number) {
   p.head.position.set(x,y);p.head.rotation=ang;
   p.head.scale.set(27*p.sc*pulse/192,17*p.sc/48);
   p.glowS!.position.set(x,y);p.glowS!.scale.set(13*p.sc*pulse/32);p.glowS!.alpha=.68;
+  if(Math.random()<.42)fx.part({tex:fx.T.ring,x:x-Math.cos(ang)*10,y:y-Math.sin(ang)*10,
+    rot:ang+Math.PI/2,s0:2,s1:6,life:135,squash:.35,a0:.22,tint:ion?0x8fe9ff:0xffbc6c});
   vapor(p,x-Math.cos(ang)*4,y-Math.sin(ang)*4,true);
 }
 // ---- WRAITH WINGTIP WINDSTREAMS: white vortices trailing off the outer wingtips, fading to transparent over 5s ----
@@ -1013,7 +992,8 @@ function drawWind(now: number) {
 app.ticker.add(() => {
   if (!latestState) return;
   const s = latestState, now = performance.now();
-  nightShade.alpha=s.front.weather.night*.32;
+  decks.advance(app.ticker.deltaMS);
+  nightShade.alpha=s.front.weather.night*.34;
   if(nightShade.alpha>0){
     nightShade.position.set(-world.x/cam.scale,-world.y/cam.scale);
     nightShade.width=app.screen.width/cam.scale;
@@ -1059,7 +1039,7 @@ app.ticker.add(() => {
 // destroyed GROUND VEHICLES leave a charred, blackened husk of the body that lingers, then slowly fades.
 interface Wreck { holder: Container; t0: number; }
 const wrecks: Wreck[] = [];
-const WRECK_MS = 10000;
+const WRECK_MS = 18000;
 function leaveWreck(v: UnitView) {
   v.topG?.clear(); // no hp bar on a wreck
   if (v.baseG) { // replace the ground glow with a dark scorch mark
@@ -1084,7 +1064,7 @@ app.ticker.add(() => {
   for (let i = wrecks.length - 1; i >= 0; i--) {
     const w = wrecks[i], k = (now - w.t0) / WRECK_MS;
     if (k >= 1) { w.holder.destroy({ children: true, context: true, style: true }); wrecks.splice(i, 1); continue; }
-    w.holder.alpha = Math.min(1, 2 * (1 - k)); // hold fully, then fade over the back half of the 10s
+    w.holder.alpha = Math.min(1, 2 * (1 - k)); // hold fully, then fade over the back half of the wreck lifetime
   }
 });
 
@@ -1108,6 +1088,7 @@ function showMatchmaking() {
 function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
 function showEndscreen(won: boolean, draw: boolean) {
+  dock.finish();
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
     `<div class="big">${draw ? "DRAW" : won ? "VICTORY" : "DEFEAT"}</div>` +
@@ -1219,6 +1200,7 @@ function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
 let decisionTimer: number | undefined;
 interface DecisionMsg { id: number; fromLabel: string; question: string; options: { key: string; label: string; detail: string }[]; expiresInSec: number }
 function showDecision(d: DecisionMsg) {
+  dock.dismiss();
   document.getElementById("decision")?.remove();
   const el = document.createElement("div");
   el.id = "decision";
@@ -1333,13 +1315,23 @@ function render(s: StateMsg) {
   transientFx.length = 0;
   const addT = (g: Container) => { entityLayer.addChild(g); transientFx.push(g); };
   if (s.rally) addT(makeRally(s.rally, s));
-  for (const a of s.outposts) addT(makeOutpost(a, s));
+  decks.update(s);
+  damage(s);
+  for (const a of s.outposts) {
+    const post=landmark?.(a,s,isoX(a.x,a.y),isoY(a.x,a.y)-elevAt(a.x,a.y,s.seed,s.gridW,s.gridH),cam.scale);
+    if(post){
+      post.eventMode="static";post.cursor="pointer";
+      post.on("pointertap",()=>ops.choose(a.id-1));
+    }
+    addT(post??makeOutpost(a,s));
+  }
   for (const d of s.drops ?? []) addT(makeDrop(d, s));
-  for (const b of s.bases) { addT(makeAirstrip(b, s)); addT(makeBase(b, s)); }
+  for (const b of s.bases) { addT(makeAirstrip(b, s)); addT(landmark?.(b,s,isoX(b.x,b.y),isoY(b.x,b.y)-elevAt(b.x,b.y,s.seed,s.gridW,s.gridH),cam.scale)??makeBase(b,s)); }
   reconcileUnits(s); // create/update/remove persistent unit holders; the ticker glides them
 }
 
 function updateHud(s:StateMsg) {
+  dock.update(s);
   if (hovered) hovered = s.units.find((u) => u.id === hovered!.id) ?? null;
   if (pinned) pinned = s.units.find((u) => u.id === pinned!.id) ?? null; // drop the pin if the unit died
   updateReadout();
@@ -2125,9 +2117,9 @@ function unitDims(u: StateMsg["units"][number]) {
   return { fp, rad, lift, H, sc };
 }
 const UNIT_LN = { color: 0x05080b, width: 1, alpha: 0.55 };
-// unit BODY color = faction (Anthropic orange / OpenAI light grey); GLOW = allegiance (green ally / red enemy).
+// unit BODY color = faction (Anthropic orange / OpenAI light grey); GLOW = allegiance (cyan ally / red enemy).
 const factionColorOf = (u: StateMsg["units"][number], s: StateMsg): number => FACTION_META[((s.factions?.[u.owner] ?? "anthropic") as Faction)].color;
-const GLOW_OWN = 0x37e07a, GLOW_ENEMY = 0xff4646; // ground-glow: allied = green, enemy = red
+const GLOW_OWN = 0x42ffe3, GLOW_ENEMY = 0xff4a4d;
 
 // CHEAP per-tick bits (cleared + redrawn each state — a handful of shapes). The expensive z-stack
 // geometry below is built ONCE and only rotated, so we don't churn thousands of Graphics per second.
@@ -2135,7 +2127,7 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
   g.clear();
   const { fp, rad } = unitDims(u);
   const ult = u.scale != null; // ULTIMATE-spawned unit → bright purple ring (below)
-  const glow = u.owner === s.you ? GLOW_OWN : GLOW_ENEMY; // ground glow = allegiance (green ally / red enemy)
+  const glow = u.owner === s.you ? GLOW_OWN : GLOW_ENEMY; // ground glow = allegiance (cyan ally / red enemy)
   const body = factionColorOf(u, s); // faction color (for the turret pedestal)
   // soft DIRECTIONAL contact shadow (key light upper-left → shadow falls down-right), layered for a
   if(u.isolated&&u.owner===s.you)g.ellipse(0,1,rad+4,(rad+4)*.55).stroke({color:0xffad53,width:1.3,alpha:.85});
@@ -2146,10 +2138,12 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
     g.ellipse(0.6, 3, 7.5 * fp.x, 3.2 * fp.y).fill({ color: 0x000000, alpha: 0.26 }); // contact core
   }
   if (isHoverTank(u.unit)) g.ellipse(0, 4, rad * 1.05, rad * 0.5).fill({ color: 0x6fd2ff, alpha: 0.13 }); // hover glow beneath the chassis
-  // ALLEGIANCE GROUND GLOW — every unit (allied = green, enemy = red)
-  const ga = baked ? 0.75 : 1; // baked sprites: a touch softer so the hardware reads first
-  g.ellipse(0, 1, rad + 13, (rad + 13) * 0.5).fill({ color: glow, alpha: (ult ? 0.22 : 0.14) * ga });
-  g.ellipse(0, 1, rad + 6, (rad + 6) * 0.5).fill({ color: glow, alpha: (ult ? 0.32 : 0.22) * ga });
+  const selected=pinned?.id===u.id||hovered?.id===u.id;
+  if(baked&&!UNIT_STATS[u.unit].flying){
+    g.ellipse(5*Math.cos(s.tick*Math.PI/900),4,rad*1.18,rad*.54).fill({color:0x071011,alpha:.34});
+  }
+  g.ellipse(0,1,rad+6,(rad+6)*.5).fill({color:glow,alpha:selected?.24:.09});
+  if(selected)g.ellipse(0,1,rad+8,(rad+8)*.5).stroke({color:glow,width:1.25,alpha:.92});
   // ULTIMATE units: a bright PURPLE ring around the outside (both armies)
   if (ult) {
     const PR = 0xc24bff, pulse = 0.5 + 0.5 * Math.sin(s.tick / 5), rr = rad + 14 + 2 * pulse;
@@ -2157,15 +2151,25 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
     g.ellipse(0, 1, rr, rr * 0.5).stroke({ color: PR, width: 2.8, alpha: 0.95 }); // crisp bright ring
   }
   if (famOf(u.unit) === "turret" && !baked) g.ellipse(0, 3, 12, 6.5).fill(tint(body, -0.3)).stroke(UNIT_LN);
-  if (pinned && pinned.id === u.id) g.ellipse(0, 1, rad + 9, (rad + 9) * 0.5).stroke({ color: 0xffffff, width: 1.5, alpha: 0.85 }); // selection ring
+
 }
 function drawUnitTop(g: Graphics, u: StateMsg["units"][number], s: StateMsg) {
   g.clear();
   const { rad, lift, H, sc } = unitDims(u);
   const topY = lift + H * 1.3 * sc + rad * 0.4;
-  const frac = Math.max(0, u.hp / u.maxHp); // hp bar persists on every unit, green→yellow→orange→red
-  g.rect(-rad, -topY - 6.5, rad * 2, 2.6).fill({ color: 0x05080b, alpha: 0.6 }); // track
-  g.rect(-rad, -topY - 6.5, frac * rad * 2, 2.6).fill(hpColor(frac)); // spectrum fill
+  const frac=Math.min(1,Math.max(0,u.hp/u.maxHp));
+  const team=u.owner===s.you?GLOW_OWN:GLOW_ENEMY;
+  const inspect=pinned?.id===u.id||hovered?.id===u.id;
+  if(frac<.99||inspect||u.scale!=null){
+    const size=Math.min(17,Math.max(9,rad*.88));
+    g.roundRect(-size-1,-topY-6,size*2+2,4,1.3).fill({color:0x05080b,alpha:.83});
+    g.rect(-size,-topY-5,size*2*frac,2).fill(frac<.32?0xffb637:team);
+  }
+  // Tiny roof beacons preserve allegiance at a distance without a sea of health bars.
+  const beaconY=-lift-H*.68;
+  g.ellipse(0,beaconY,4.2,2.3).fill({color:team,alpha:.31});
+  g.roundRect(-1.85,beaconY-.84,3.7,1.68,.6).fill(team);
+  if(cam.scale<.86)g.circle(0,-topY-1,1.65/cam.scale).fill(team);
   if (u.overrideUntil > s.tick) g.circle(0, -topY, rad + 4).stroke({ color: 0xffd76b, width: 1.5, alpha: 0.5 + 0.5 * Math.sin(s.tick / 2) });
   if (u.repairing) { // pulsing green medical cross — landing/repairing at the airstrip
     const p = 0.6 + 0.4 * Math.sin(s.tick / 3), cy = -topY - 3;
@@ -2248,13 +2252,13 @@ function spriteArt(u: StateMsg["units"][number], s: StateMsg, sh: UnitSheet): Sp
   const cont = new Container();
   const { lift, sc } = unitDims(u);
   const baseG = new Graphics(); drawUnitBase(baseG, u, s, true); cont.addChild(baseG);
-  const k = sc / sh.j.res; // legacy art scaled by unit scale twice (footprint × holder) — keep the same on-screen size
+  const k = sc * 1.14 / sh.j.res; // legacy art scaled by unit scale twice (footprint × holder) — keep the same on-screen size
   let shadowSpr: Sprite | null = null;
   if (sh.shadow) { // flyers: baked ground shadow, offset along the key light by altitude
     shadowSpr = new Sprite(sh.shadow[sheetDir(sh, u)]); shadowSpr.anchor.set(sh.j.ax, sh.j.ay); shadowSpr.scale.set(k * (sh.j.w / (sh.j.sw ?? sh.j.w))); shadowSpr.alpha = 0.85;
     shadowSpr.position.set(lift * 0.55, lift * 0.3); cont.addChild(shadowSpr);
   }
-  const spr = new Sprite(sh.tex[sheetDir(sh, u)]); spr.anchor.set(sh.j.ax, sh.j.ay); spr.scale.set(k); spr.y = -lift; cont.addChild(spr);
+  const spr = new Sprite(sh.tex[sheetDir(sh, u)]); spr.anchor.set(sh.j.ax, sh.j.ay); spr.scale.set(k); spr.tint=u.owner===s.you?0xb2efff:0xffb5ab; spr.y = -lift; cont.addChild(spr);
   let spinner: Graphics | null = null;
   const rotor = sh.j.meta?.rotor;
   if (rotor) {
@@ -2272,7 +2276,7 @@ function updateSpriteArt(v: UnitView, u: StateMsg["units"][number]) {
   if (rotor && v.spinner) { // rotor hub follows heading (it sits fore/aft of the model origin)
     const { lift, sc } = unitDims(u);
     const p = projModel(rotor[0], rotor[1], rotor[2], Math.atan2(u.dy, u.dx), sc);
-    v.spinner.parent!.position.set(p.x, p.y - lift);
+    v.spinner.parent!.position.set(p.x * 1.14, p.y * 1.14 - lift);
   }
 }
 
@@ -2340,7 +2344,7 @@ function updateUnitArt(v: UnitView, u: StateMsg["units"][number], s: StateMsg) {
 }
 
 // ---- smooth unit movement: a persistent holder per unit id, eased toward the latest server cell ----
-interface UnitView { holder: Container; art: Container | null; spr?: Sprite | null; shadowSpr?: Sprite | null; sheet?: UnitSheet | null; anim?: number; rotors: Graphics[]; baseG: Graphics | null; topG: Graphics | null; spinner: Graphics | null; legsG: Graphics | null; phase: number; pgx: number; pgy: number; vsx: number; vsy: number; gx: number; gy: number; tgx: number; tgy: number; vr: number; u: StateMsg["units"][number]; }
+interface UnitView { kick?:{start:number;angle:number;power:number}; lastTrail?:number; holder: Container; art: Container | null; spr?: Sprite | null; shadowSpr?: Sprite | null; sheet?: UnitSheet | null; anim?: number; rotors: Graphics[]; baseG: Graphics | null; topG: Graphics | null; spinner: Graphics | null; legsG: Graphics | null; phase: number; pgx: number; pgy: number; vsx: number; vsy: number; gx: number; gy: number; tgx: number; tgy: number; vr: number; u: StateMsg["units"][number]; }
 const unitViews = new Map<number, UnitView>();
 const transientFx: Container[] = []; // bases/outposts/rally — rebuilt each state (no interpolation)
 
@@ -2429,6 +2433,30 @@ app.ticker.add(() => {
     e.vsx += (nvx - e.vsx) * 0.2;
     e.vsy += (nvy - e.vsy) * 0.2;
     e.pgx = e.gx; e.pgy = e.gy;
+    const now=performance.now();
+    if(e.kick&&e.art){
+      const {start,angle,power}=e.kick,k=Math.min(1,(now-start)/310);
+      const recoil=power*Math.sin(k*Math.PI)*Math.exp(-5*k)*18;
+      e.art.position.set(-Math.cos(angle)*recoil,-Math.sin(angle)*recoil);
+      e.art.rotation=.009*recoil*Math.cos(angle);
+      if(k===1){e.art.position.set(0,0);e.art.rotation=0;e.kick=undefined;}
+    }
+    if(!e.holder.visible)continue;
+    if(moved>.015&&now-(e.lastTrail??0)>165&&cam.scale>.58){
+      const fam=famOf(e.u.unit);
+      if(fam==="tank"||fam==="humvee"||fam==="gunship"){
+        e.lastTrail=now;
+        const a=Math.atan2(e.vsy,e.vsx),x=e.holder.x-11*Math.cos(a),y=e.holder.y-8*Math.sin(a);
+        const wet=s.front.weather.rain,river=Math.abs(e.gy-400)<14;
+        if(!river&&fam!=="gunship"&&!isHoverTank(e.u.unit)){
+          fx.part({tex:tread,layer:"ground",x,y,s0:8,squash:.79,rot:a,a0:wet?.55:.38,life:5300});
+        }
+        if(fam==="gunship"||Math.random()<.34){
+          fx.smokePuff(x,y,.5,{a:wet?.14:.24,life:710,vx:-12,vz:9,color:river?RAMP.plasma:RAMP.dust});
+          if(fam==="gunship")fx.ring(x,y,32,river?0xb9efff:0xcbb87d,610,.16);
+        }
+      }
+    }
     if (e.spinner) e.spinner.rotation += ROTOR_SPD * (dt / 16.67);
     const walk = e.sheet?.j.meta?.walk;
     if (walk && e.spr) { // baked walk cycle: stride while gliding, idle pose when stopped
@@ -2618,6 +2646,7 @@ function buildCommanders() {
   for (const c of COMMANDERS) {
     const div = document.createElement("div");
     div.className = "cmd";
+    div.dataset.office=c.id;
     div.innerHTML =
       `<div class="cmdhd">${avatarSVG(c.id)}<h4 class="${c.cls}" id="lbl-${c.id}">…</h4></div>` +
       (c.kind === "field" ? `<div class="fgactive" id="fgactive"></div>` : "") + // active tactic chip (cancellable)
@@ -2677,6 +2706,7 @@ const mixOf = (c: Camp, u: UnitType) => (dragMixId === c.id && dragMixUnit === u
 
 // 3-layer Sankey: Income → Camp (Attack/Intel/Defense/Savings) → Unit type
 function renderSankey() {
+  if(document.getElementById("left")!.hidden)return;
   if (!latestState || latestCamps.length < 3) return;
   S_HC = Math.max(80, sankeyEl.clientHeight - S_TOP - 10); // fill the panel's full height
   while (sankeyEl.firstChild) sankeyEl.removeChild(sankeyEl.firstChild);
@@ -2784,6 +2814,7 @@ const ops=operations(stage,sendCmd,
     try{
       if(seek){
         blastGeneration++;
+        damage(s,true);
         for(const shot of projectiles)releaseProj(shot);
         projectiles.length=windPuffs.length=debris.length=ufxList.length=0;
         windTrails.clear();fx.clearForSeek();fxLayer.clear();ufxG.clear();
@@ -2803,6 +2834,8 @@ new ResizeObserver(()=>{
   if(!contextLost&&stage.clientWidth&&stage.clientHeight)app.resize();
 }).observe(stage);
 let effectsInterrupted=false;
+const dock=commandDock(renderSankey);
+connect();
 startFrames(time=>{
   try { ops.frame(time,!tactical.canvas.hidden); effectsInterrupted=false; }
   catch(e) { if(!effectsInterrupted)console.error("Overlay frame interrupted",e); effectsInterrupted=true; }
