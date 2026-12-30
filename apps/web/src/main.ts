@@ -1,3 +1,4 @@
+import { drawRadar } from "./radar";
 import { WEAPONS, weaponOf, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
 import {operations} from "./operations";
@@ -1481,8 +1482,7 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
   if (a.owner >= 0 && a.hp < a.maxHp) g.rect(cx - 12, beaconY - 12, (a.hp / a.maxHp) * 24, 2.5).fill(accent); // hp
 
   if(a.facility==="Radar"){
-    g.arc(cx,beaconY-2,10,.12,Math.PI-.32).stroke({color:accent,width:3});
-    g.circle(cx,beaconY-7,14+6*pulse).stroke({color:accent,alpha:.42,width:1});
+    drawRadar(g, cx, beaconY, accent, pulse);
   }else if(a.facility==="Oil"){
     g.moveTo(cx-7,topY).lineTo(cx,topY-23).lineTo(cx+7,topY).moveTo(cx-5,topY-6).lineTo(cx+4,topY-11).lineTo(cx-2,topY-15).stroke({color:accent,width:2});
   }else if(a.facility==="Factory"){
