@@ -10,7 +10,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
   const {draft,operations,depots,newFront,plan}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
   const ids=new Map(),noop=()=>{},get=id=>ids.get(id);
   let draws=0;
-  const ctx=new Proxy({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),createRadialGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
+  const ctx=new Proxy({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),createRadialGradient:()=>({addColorStop:noop}),createLinearGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
      {get:(t,k)=>t[k]??noop});
   class Element{
     children=[];value="";style={};textContent="";classList={toggle:noop};matches=new Map();
@@ -56,23 +56,33 @@ test("operations controls issue real commands and the timeline seeks recorded st
     get("op-action").click();get("op-bomb").click();
     get("places").children[9].click();get("op-action").click();
     assert.deepEqual(commands,[{type:"front",action:"secure",index:1},{type:"front",action:"strike",index:1},{type:"front",action:"demolish",index:1}]);
-    get("close-map").click();
+    assert.equal(get("operations").open,true);
+    const launched=structuredClone(s);
+    launched.tick=2;
+    launched.front.flights.push({origin:{x:260,y:780},x:378,y:144,owner:0,start:1,end:81,stopped:false});
+    ctrl.receive(launched);
+    assert.equal(get("operations").open,false,"accepted air raid reveals the battlefield");
+    assert.equal(get("director").textContent,"Following");
+    ctrl.frame(80,false);
+    assert.ok(camera.zoom>1);
+    get("director").click();
+    assert.equal(get("director").textContent,"Director");
     get("director").click();
     ctrl.frame(100,false);
     assert.notEqual(camera.x,0);
     s.tick=40;s.front.command.reports=[{x:144,y:312,weight:5,tick:40,text:"West Bridge destroyed"}];
     s.front.weather={night:1,rain:true};
-    s.front.flights.push({origin:{x:260,y:780},x:378,y:310,owner:0,start:0,end:100});
+    s.front.flights=launched.front.flights;
     s.deaths.push({kind:"tank",x:170,y:240});
     ctrl.receive(structuredClone(s));ctrl.frame(300,false);
     assert.ok(draws>0);
-    s.tick=100;ctrl.receive(structuredClone(s));ctrl.results();
+    s.tick=100;s.front.flights=[];ctrl.receive(structuredClone(s));ctrl.results();
     get("endscreen").querySelector(".endbtns").children[0].click();
     assert.deepEqual(shown.at(-1),[0,true]);
     get("scrub").value="45";get("scrub").oninput();
     assert.deepEqual(shown.at(-1),[40,true]);
     get("reel-next").click();
-    assert.equal(shown.at(-1)[0],0);
+    assert.equal(shown.at(-1)[0],2,"nearest recorded frame before the highlight lead-in");
     get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
     assert.equal(get("controls").inert,false);
   }finally{delete globalThis.document;delete globalThis.window;}
@@ -86,5 +96,32 @@ test("strategic artillery and air intercepts have one timed impact, even between
   const impacts=[];
   recordImpact(s,impacts,20);
   s.tick=24;recordImpact(s,impacts,22);
-  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,65]]);
+  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,106]]);
+});
+
+test("each bomber route uses the matching view, frames the drop and cancels its ground impact on interception",async()=>{
+  const built=await build({stdin:{resolveDir:process.cwd(),contents:
+    "export * from './apps/web/src/airraid';export * from './apps/web/src/warfx';export * from './shared/front'"},
+    bundle:true,format:"esm",write:false});
+  const api=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const project=p=>[(p.x-p.y)*4.5,(p.x+p.y)*2.25];
+  for(const owner of [0,1])for(const [i,post] of api.depots().entries()){
+    const f={owner,start:2,end:82,origin:api.hq(owner),x:post.x,y:post.y,stopped:false};
+    assert.equal(api.bearing(f).frame,8*owner+i);
+    for(const [w,h] of [[380,410],[960,700]])for(let t=68;t<=82;t++){
+      const cam=api.raidCamera(f,t,project,w,h);
+      const [x,y]=project(f);
+      assert.ok(Math.abs(x*cam.zoom+cam.x-w/2)<w/2);
+      assert.ok(Math.abs(y*cam.zoom+cam.y-h/2)<h/2);
+    }
+    const marks=[],s={tick:4,bases:[],deaths:[],front:{flights:[f],command:{reports:[]}}};
+    api.recordImpact(s,marks,2);
+    const locked={...f,...api.flyingAt(f,58),end:58,stopped:true,battery:{x:250,y:400}};
+    assert.equal(api.bearing(locked).frame,api.bearing(f).frame);
+    s.tick=46;s.front.flights=[locked];api.recordImpact(s,marks,44);
+    s.tick=58;s.front.flights=[];
+    s.front.command.reports=[{x:locked.x,y:locked.y,tick:58,weight:4,text:"Air defense intercepted the bomber"}];
+    api.recordImpact(s,marks,56);
+    assert.deepEqual(marks.map(m=>[m.tick,m.lift]),[[58,api.altitude]]);
+  }
 });

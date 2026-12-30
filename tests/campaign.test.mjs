@@ -80,6 +80,8 @@ test("strike aircraft destroy hostile installations unless intercepted by active
   const a=g.outposts[3];
   a.owner=1;g.outposts[1].owner=1;link(g);
   assert.equal(api.strike(g,0,3),"");
+  assert.equal(g.players[0].resources,280);
+  assert.equal(g.front.commands[0].nextStrike,550);
   assert.ok(api.strike(g,0,3));
   for(g.tick=1;g.tick<=81;g.tick++){beforeTick(g);afterTick(g,()=>[]);}
   assert.equal(a.owner,-1);
@@ -89,7 +91,20 @@ test("strike aircraft destroy hostile installations unless intercepted by active
   g.outposts[0].owner=1;
   g.tick=590;link(g);
   assert.equal(api.strike(g,0,2),"");
-  for(;g.tick<=695;g.tick++){beforeTick(g);afterTick(g,()=>[]);}
+  const original=structuredClone(g.front.flights[0]);
+  let intercept;
+  for(;g.tick<=695;g.tick++){
+    beforeTick(g);afterTick(g,()=>[]);
+    const lock=g.front.flights.find(f=>f.stopped);
+    if(lock&&!intercept){
+      intercept=structuredClone(lock);
+      assert.equal(lock.end-g.tick,12);
+      const a=api.flyingAt(lock,g.tick),b=api.flyingAt(original,g.tick);
+      assert.ok(api.dist(a,b)<1e-6,"no teleport on radar lock");
+      assert.ok(api.dist(a,api.flyingAt(lock,g.tick+6))>0,"bomber keeps moving during interception");
+    }
+  }
+  assert.ok(intercept?.battery);
   assert.equal(g.outposts[2].hp,g.outposts[2].maxHp);
   assert.ok(g.front.commands[0].reports.some(e=>/intercepted/.test(e.text)));
 });

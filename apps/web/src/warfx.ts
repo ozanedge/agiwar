@@ -1,11 +1,12 @@
-import {burst,round,ordnance} from "./ordnance";
-import {bridge,edges,flyingAt,hq,type Order,type Point} from "../../../shared/front";
+import {burst,round} from "./ordnance";
+import {drawRaid,preloadBomber,altitude} from "./airraid";
+import {bridge,edges,hq,type Flight,type Order,type Point} from "../../../shared/front";
 import {elevationAt} from "../../../shared/terrain";
 import type {StateMsg} from "../../../shared/types";
 import {UNIT_STATS} from "../../../shared/units";
 export const cyan="#43ffcf",red="#ff645f",gold="#ffca67";
 export const color=(owner:number,p:number)=>owner<0?gold:owner===p?cyan:red;
-export type Mark=Point&{tick:number; radius:number; lift:number; tacticalOnly?:boolean};
+export type Mark=Point&{tick:number; radius:number; lift:number; tacticalOnly?:boolean; raid?:Flight};
 export function recordImpact(s:StateMsg,markers:Mark[],previousTick:number){
   for(const d of s.deaths){
     const stats=UNIT_STATS[d.kind];
@@ -16,13 +17,23 @@ export function recordImpact(s:StateMsg,markers:Mark[],previousTick:number){
   for(const b of s.bases)if(b.hp<=0){
     markers.push({x:b.x,y:b.y,tick:s.tick,lift:0,radius:44});
   }
-  for(const f of s.front.flights)if(f.shell&&f.start>previousTick){
-    markers.push({x:f.x,y:f.y,tick:f.end,lift:0,radius:17});
+  for(const f of s.front.flights){
+    if(f.shell){
+      if(f.start>previousTick)markers.push({x:f.x,y:f.y,tick:f.end,lift:0,radius:17});
+      continue;
+    }
+    // Persist the last leg for the fireball and departing bomber after the
+    // server removes the flight. An intercept replaces the planned ground hit.
+    const prior=markers.find(a=>a.raid?.start===f.start&&a.raid.owner===f.owner);
+    if(prior&&prior.raid?.stopped===f.stopped)continue;
+    const mark={x:f.x,y:f.y,tick:f.end,lift:f.stopped?altitude:0,radius:42,raid:f};
+    if(prior)Object.assign(prior,mark);
+    else markers.push(mark);
   }
   for(const e of s.front.command.reports){
     if(e.tick<=previousTick||e.tick>s.tick||e.weight<4||!/destroyed|hit the target|intercepted/.test(e.text))continue;
-    const lift=e.text.includes("intercepted")?65:0;
-    if(!markers.some(a=>a.tick===e.tick&&a.x===e.x&&a.y===e.y&&!a.tacticalOnly))
+    const lift=e.text.includes("intercepted")?altitude:0;
+    if(!markers.some(a=>a.tick===e.tick&&Math.abs(a.x-e.x)+Math.abs(a.y-e.y)<.001&&!a.tacticalOnly))
       markers.push({x:e.x,y:e.y,tick:e.tick,lift,radius:lift?20:29});
   }
   if(markers.length>440)markers.splice(0,markers.length-440);
@@ -60,6 +71,7 @@ export function connections(ctx:CanvasRenderingContext2D,s:StateMsg,project:Proj
 }
 
 export function warFX(stage:HTMLElement){
+  preloadBomber();
   const canvas=document.createElement("canvas");
   canvas.className="war-effects";
   stage.appendChild(canvas);
@@ -86,9 +98,6 @@ export function warFX(stage:HTMLElement){
       const light=c.createRadialGradient(x,y,0,x,y,r);
       light.addColorStop(0,ink);light.addColorStop(1,"transparent");
       c.fillStyle=light;c.fillRect(x-r,y-r,2*r,2*r);
-    };
-    const line=(a:number,b:number,x:number,y:number,ink:string,width:number)=>{
-      c.strokeStyle=ink;c.lineWidth=width;c.beginPath();c.moveTo(a,b);c.lineTo(x,y);c.stroke();
     };
     c.save();
     if(night>0){
@@ -132,46 +141,25 @@ export function warFX(stage:HTMLElement){
     connections(c,s,project,order,false);
     for(const a of marks){
       const t=time-a.tick*.1;
-      if(t<0||t>3.2||(!tactical&&a.tacticalOnly))continue;
+      if(t<0||t>3.5||(!tactical&&a.tacticalOnly))continue;
+      if(a.raid){
+        drawRaid(c,a.raid,s.tick+subtick,project,z,color(a.raid.owner,s.you));
+        continue;
+      }
       const [x,ground]=project(a),y=ground-a.lift*z,r=z*a.radius;
       if(x< -5*r||x>w+5*r||y< -4*r||y>h+5*r)continue;
       burst(c,x,y,r,t,a.x+a.y+a.tick,a.lift>0);
     }
     for(const f of s.front.flights){
       const tick=s.tick+subtick;
-      const k=Math.min(1,(tick-f.start)/(f.end-f.start));
-      const [ax,ay]=project(f.origin),[bx,by]=project(f),[x,y]=project(flyingAt(f,tick));
-      const lift=65*z;
-      if(f.shell){
-        round(c,ax,ay,bx,by,k,90*z,Math.max(.84,1.45*z),"shot");
-        if(k<.09)bloom(ax,ay,32*z,"#ffbe68ba");
+      if(!f.shell){
+        if(tick<f.end)drawRaid(c,f,tick,project,z,color(f.owner,s.you));
         continue;
       }
-      const ink=color(f.owner,s.you);
-      if(f.stopped&&f.battery){
-        const [sx,sy]=project(f.battery);
-        round(c,sx,sy,x,y-lift,k,19*z,1.25*z,"ion");
-      }else{
-        c.strokeStyle=ink;c.lineWidth=1.6;c.beginPath();c.ellipse(bx,by,(24+24*(1-k))*z,14*z,0,0,Math.PI*2);c.stroke();
-        if(k>.8){
-          const plunge=(k-.8)*5;
-          round(c,ax+(bx-ax)*.8,ay+(by-ay)*.8-lift,bx,by,plunge,lift*.25,1.45*z,"motor");
-        }
-        line(bx-12,by,bx+12,by,ink,1);line(bx,by-8,bx,by+8,ink,1);
-      }
-      ellipse(x,y,24*z,8*z,"#0005");
-      c.save();c.translate(x,y-lift);c.rotate(Math.atan2(by-ay,bx-ax));c.scale(z,z);
-      const art=ordnance();
-      c.globalCompositeOperation="lighter";
-      for(const dy of [-6,6]){
-        c.globalAlpha=.44;c.drawImage(art.ion,-90,dy-3,94,6);
-        c.globalAlpha=.94;c.drawImage(art.ion,-34,dy-5,29,10);
-      }
-      c.globalCompositeOperation="source-over";c.globalAlpha=1;
-      c.beginPath();c.moveTo(24,0);
-      for(const [px,py] of [[-11,-27],[-8,-6],[-17,-9],[-14,0],[-17,9],[-8,6],[-11,27]])c.lineTo(px,py);
-      c.closePath();c.fillStyle="#243548";c.strokeStyle=ink;c.lineWidth=1.5;c.fill();c.stroke();
-      line(15,0,-9,0,"#dce8f7",2);c.restore();
+      const k=Math.min(1,(tick-f.start)/(f.end-f.start));
+      const [ax,ay]=project(f.origin),[bx,by]=project(f);
+      round(c,ax,ay,bx,by,k,90*z,Math.max(.84,1.45*z),"shot");
+      if(k<.09)bloom(ax,ay,32*z,"#ffbe68ba");
     }
     c.restore();
   }

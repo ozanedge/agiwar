@@ -1,4 +1,5 @@
-import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {raidCamera} from "./airraid";
+import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,connections,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -114,7 +115,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const w=stage.clientWidth/2,h=stage.clientHeight/2;
     move({x:w-z*((w-c.x)/c.zoom*(1-gain)+x*gain),y:h-z*((h-c.y)/c.zoom*(1-gain)+y*gain),zoom:z});
   }
+  let pendingRaid=false, riding:Flight|null=null;
   function director(on:boolean){
+    riding=null;
     watch=on;lastSwap=-100;target=null;
     $("director").setAttribute("aria-pressed",String(on));
     $("director").textContent=on?"Following":"Director";
@@ -145,7 +148,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   }
   for(const id of ["ops-open","control-score","scope","dispatch"])$(id).onclick=toggle;
   $("close-map").onclick=()=>dialog.close();
-  $("director").onclick=()=>director(!watch);
+  $("director").onclick=()=>director(!watch&&!riding);
   $("home-camera").onclick=()=>{if(state){director(false);focus(hq(state.you),1);}};
   stage.addEventListener("pointerdown",e=>{if(e.target instanceof HTMLCanvasElement&&e.target!==mini)director(false);});
   stage.addEventListener("wheel",()=>director(false),{passive:true});
@@ -162,7 +165,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("op-result").textContent="Order relayed";
   }
   $("op-action").onclick=()=>action(selected>=8?"demolish":state?.outposts[selected]?.owner===state?.you?"defend":"secure");
-  $("op-bomb").onclick=()=>action("strike");
+  $("op-bomb").title="Launch and follow the bomber. Pan or zoom to release the camera.";
+  $("op-bomb").onclick=()=>{pendingRaid=true;action("strike");update();};
+  dialog.addEventListener("close",()=>{pendingRaid=false;});
   $("op-auto").onclick=()=>action("auto");
   $("op-see").onclick=()=>{
     if(!state)return;
@@ -203,7 +208,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       action.textContent=node.owner===p?"Defend":"Secure";
       action.disabled=false;
       bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
-      bomb.disabled=ruined||node.owner===p||cmd.nextStrike>s.tick||s.resources<BOMB_COST;
+      bomb.disabled=pendingRaid||ruined||node.owner===p||cmd.nextStrike>s.tick||s.resources<BOMB_COST;
     }else{
       const i=selected-8,down=f.bridges[i];
       $("site-name").textContent=flank(i)+" Bridge";
@@ -220,6 +225,17 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   function receive(s:StateMsg){
     state=s;stamp=performance.now();
     if(s.seed!==seed)buildMap(s);
+    const own=s.front.flights.find(f=>!f.shell&&f.owner===s.you);
+    if(pendingRaid&&dialog.open&&own){
+      // Wait for the simulation to accept the order. A refused strike leaves
+      // the map open so the player can see the reason and pick another site.
+      pendingRaid=false;
+      dialog.close();
+      riding=own;
+      $("director").setAttribute("aria-pressed","true");
+      $("director").textContent="Following";
+    }
+    if(own&&riding?.start===own.start)riding=own;
     if(s.tick>lastRecorded){
       recordImpact(s,marks,lastRecorded);
       // Archive fog-filtered frames only. Thin older samples in very long matches.
@@ -301,12 +317,25 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const dt=Math.max(0,Math.min(80,ms-lastFrame));lastFrame=ms;
     if(playing&&!paused)seek(position+dt*speed/100);
     if(!state)return;
-    if(watch&&(!playing||!paused)){
-      follow(state);
-      if(target)focus(target,state.shots.length>0?1.3:.92,1-Math.exp(-dt/400));
+    const subtick=playing?position-state.tick:Math.min(over?36:1.99,Math.max(0,(ms-stamp)/100));
+    const tick=state.tick+subtick;
+    if(riding&&tick>riding.end+21)director(watch);
+    if((riding||watch)&&(!playing||!paused)){
+      const s=state;
+      const raid=riding??s.front.flights.find(f=>!f.shell);
+      if(raid){
+        const shot=raidCamera(raid,tick,({x,y})=>[(x-y)*4.5,(x+y)*2.25-elevationAt(x,y,s.seed,s.gridW,s.gridH)],
+          stage.clientWidth,stage.clientHeight);
+        const gain=1-Math.exp(-dt/125),old=camera();
+        move({x:old.x+(shot.x-old.x)*gain,y:old.y+(shot.y-old.y)*gain,zoom:old.zoom+(shot.zoom-old.zoom)*gain});
+        target=raid;lastSwap=tick;
+      }else{
+        follow(s);
+        if(target)focus(target,s.shots.length>0?1.3:.92,1-Math.exp(-dt/400));
+      }
     }
     const c=camera();
-    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,playing?position-state.tick:Math.min(over?34:1.99,Math.max(0,(ms-stamp)/100)));
+    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,subtick);
   }
-  return {frame,receive,results,choose,notice:(text:string)=>{if(dialog.open)$("op-result").textContent=text;}};
+  return {frame,receive,results,choose,notice:(text:string)=>{pendingRaid=false;if(dialog.open)$("op-result").textContent=text;}};
 }

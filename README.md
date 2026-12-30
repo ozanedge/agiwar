@@ -6,7 +6,7 @@ Destroy the enemy HQ to win. Your HQ must fall for you to lose. If both are dest
 
 Open **Operations** with M. Choose a facility or bridge to focus the camera or give orders. A ground unit captures an uncontested site in 10 seconds, a builder in four. Destroyed sites need 12 seconds to rebuild. Own a continuous path from headquarters to power a site. Oil boosts income, factories improve armor and training, radar provides sight and air defense, and artillery shells visible enemy formations. Losing supply reduces ground movement speed by 26% and damage by 30%. Orange rings identify isolated friendly forces.
 
-A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. Enemy radar, rockets and other air defenses can intercept them. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
+A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. The camera follows a confirmed raid through the bomb drop or interception. Pan or zoom to take control immediately. Enemy radar, rockets and other air defenses can intercept the bomber. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
 
 ## Direct your generals
 

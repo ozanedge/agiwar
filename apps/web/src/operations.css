@@ -30,6 +30,9 @@
 #operations section{min-width:0;font:15px/1.35 system-ui,sans-serif}
 #operations p{margin:7px 0 10px;color:var(--dim)}
 #operations .ops-row{flex-wrap:wrap;gap:6px}
+#operations #op-bomb:not([hidden]){display:inline-flex;align-items:center;gap:5px;padding:2px 10px 2px 5px;min-height:36px;color:#ffe1a1;border-color:#a27e4b;background:linear-gradient(115deg,#25384a,#292220)}
+#operations #op-bomb::before{content:"";height:32px;width:32px;background:url(/units/strike.webp) 0 0 / 400% 400% no-repeat}
+#operations #op-bomb:enabled:hover{border-color:#ffd389;box-shadow:0 0 12px #ffc07033}
 #operations .ops-part{padding:0 0 12px;margin-bottom:12px;border-bottom:1px solid #274149}
 #operations #op-result{color:#ffd384;font-size:14px;margin:6px 0 0}
 #operations #op-result:empty{display:none}

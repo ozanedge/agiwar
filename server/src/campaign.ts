@@ -85,9 +85,12 @@ function ordnance(g:GameState){
       if(battery){
         flight.stopped=true;
         flight.battery={x:battery.x,y:battery.y};
-        flight.x=at.x;flight.y=at.y;
-        flight.origin=at;
-        flight.start=g.tick;flight.end=g.tick+12;
+        // The intercept is already decided. Advance the aircraft at its
+        // inbound velocity while the interceptor flies to the rendezvous.
+        const remaining=12/(flight.end-flight.start);
+        flight.x=at.x+(flight.x-flight.origin.x)*remaining;
+        flight.y=at.y+(flight.y-flight.origin.y)*remaining;
+        flight.end=g.tick+12;
       }
     }
     if(g.tick!==flight.end)continue;
