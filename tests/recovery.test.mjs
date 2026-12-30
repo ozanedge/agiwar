@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-import {Ticker} from 'pixi.js';
+import {Graphics, Ticker} from 'pixi.js';
 import vm from 'node:vm';
 import worker from '../dist/server/index.js';
 
@@ -24,6 +24,27 @@ test('a failed Pixi frame cannot strand the display or create duplicate loops',a
   assert.deepEqual(draws,[1,3,4,7,8]);
   assert.deepEqual(glitches,[1,1,2]);
   ticker.destroy();
+});
+test('each radar dish stays at its outpost, with no stroke to the world origin',async()=>{
+  const {drawRadar}=await loadModule('apps/web/src/radar.ts');
+  const {depots}=await loadModule('shared/front.ts');
+  const radars=depots().filter(a=>a.facility==='Radar');
+  assert.equal(radars.length,2);
+  for(const a of radars) {
+    const x=(a.x-a.y)*4.5, y=(a.x+a.y)*2.25-22.5;
+    for(const pulse of [0,1]) {
+      const g=new Graphics();
+      g.circle(x,y,2).fill(0xffd76b); // the beacon precedes the dish
+      drawRadar(g,x,y,0xffd76b,pulse);
+      const bounds=g.context.bounds;
+      assert.ok(g.context.containsPoint({x,y:y+8}),"dish is visible below the beacon");
+      assert.ok(bounds.width>=28 && bounds.height>=28,"radar ring is visible");
+      assert.ok(bounds.minX>=x-21 && bounds.maxX<=x+21 &&
+                bounds.minY>=y-28 && bounds.maxY<=y+14,
+                a.bonus.label+" has a stroke outside its radar ring");
+      g.destroy();
+    }
+  }
 });
 test('the independent map draws movement and fire without WebGL',async()=>{
   const {tacticalMap}=await loadModule('apps/web/src/tactical.ts');
