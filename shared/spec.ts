@@ -1,5 +1,6 @@
 // Validation/clamping for BehaviorSpec + doctrine presets + the deterministic
-// keyword-stub compiler used as a fallback when Bedrock is unreachable.
+// keyword-stub compiler used as a fallback when Amazon Bedrock is unreachable.
+import { FACTION_ROLE_UNIT, type Faction } from "./units.js";
 import type { BehaviorSpec, DoctrineId } from "./types.js";
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -41,7 +42,7 @@ export const PRESET_PROMPTS: Record<DoctrineId, string> = {
     "Send engineers out to find resources and outposts across the map and claim them for our side. Avoid combat — secure territory, not kills.",
 };
 
-/** Deterministic keyword fallback compiler. Used when Bedrock is unreachable so the
+/** Deterministic keyword fallback compiler. Used when Amazon Bedrock is unreachable so the
  *  game is always playable offline. Maps style words -> dials. */
 export function stubCompile(prompt: string): BehaviorSpec {
   const p = prompt.toLowerCase();
@@ -63,23 +64,24 @@ export function stubCompile(prompt: string): BehaviorSpec {
   return clampSpec(spec);
 }
 
-/** Keyword fallback for the unit MIX (what types a camp trains), used when Bedrock is down.
- *  Returns weights over the trainable types; the dominant keyword wins, default = gunners. */
-export function stubMix(prompt: string): Record<string, number> {
+/** Keyword fallback for the unit MIX (what types a camp trains), used when Amazon Bedrock is down.
+ *  Returns weights over the trainable types; matched roles get equal weights, default = attack. */
+export function stubMix(prompt: string, faction: Faction = "anthropic"): Record<string, number> {
   const p = prompt.toLowerCase();
   const has = (...ws: string[]) => ws.some((w) => p.includes(w));
+  const units = FACTION_ROLE_UNIT[faction];
   const mix: Record<string, number> = {};
-  if (has("drone", "scout", "recon", "eyes", "surveil", "spotter")) mix.drone = 100;
-  if (has("tank", "armor", "heavy", "siege")) mix.tank = (mix.tank || 0) + 100;
-  if (has("humvee", "fast", "raid", "harass", "mobile")) mix.humvee = (mix.humvee || 0) + 100;
-  if (has("gunner", "infantry", "soldier", "rifle", "troops")) mix.gunner = (mix.gunner || 0) + 100;
-  return Object.keys(mix).length ? mix : { gunner: 100 };
+  if (has("drone", "scout", "recon", "eyes", "surveil", "spotter")) mix[units.recon] = 100;
+  if (has("tank", "armor", "heavy", "siege")) mix[units.defensive] = 100;
+  if (has("humvee", "fast", "raid", "harass", "mobile")) mix[units.builder] = 100;
+  if (has("gunner", "infantry", "soldier", "rifle", "troops")) mix[units.aggressive] = 100;
+  return Object.keys(mix).length ? mix : { [units.aggressive]: 100 };
 }
 
-/** Deterministic fallback ADVISOR (used when Bedrock is down): maps the player's MOST RECENT order
+/** Deterministic fallback ADVISOR (used when Amazon Bedrock is down): maps the player's MOST RECENT order
  *  to a budget split + per-camp unit mix, so an executive order still visibly moves the economy
  *  offline. Reads only the latest order line so it overrides the standing doctrine. */
-export function stubAdvise(prompt: string, base?: { attack: number; intel: number; defense: number; builder: number; turret: number }): {
+export function stubAdvise(prompt: string, base?: { attack: number; intel: number; defense: number; builder: number; turret: number }, faction: Faction = "anthropic"): {
   attack: number; intel: number; defense: number; builder: number; turret: number;
   mixes: Record<string, Record<string, number>>; reason: string;
 } {
@@ -102,7 +104,7 @@ export function stubAdvise(prompt: string, base?: { attack: number; intel: numbe
   // unit mix — if the order names a unit type, set EVERY camp to it (covers "ALL DEFENSE TANKS").
   const mixes: Record<string, Record<string, number>> = {};
   if (has("tank", "armor", "heavy", "humvee", "fast", "raid", "drone", "scout", "gunner", "infantry", "soldier", "rifle", "troops", "siege", "harass")) {
-    const u = stubMix(latest);
+    const u = stubMix(latest, faction);
     for (const c of ["aggressive", "recon", "defensive", "builder"]) mixes[c] = { ...u };
   }
   return { ...b, mixes, reason: "offline (no LLM)" };

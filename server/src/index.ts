@@ -1,24 +1,21 @@
-// agiwar realtime game server: stateful, server-authoritative, fixed-tick.
-// Each match is a Room with its own GameState, tick loop, and per-player field generals.
-// Matchmaking pairs two humans into a PvP room; a solo player gets a bot opponent.
-import { WebSocketServer, WebSocket } from "ws";
+// One isolated simulation per game. Friends apply the same ordered inputs at the same ticks.
+import { gameClock } from "./time";
+type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
-import { GameState, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
+import { GameState, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
 import { UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
-import { compilePolicy } from "./compiler.js";
+import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
 import { AdvisorRunner, createAdvisor } from "./advisor.js";
 import { DecisionRunner, createDecisionRunner } from "./decisions.js";
 import { ARMY_DOCTRINES } from "../../shared/doctrine.js";
 
-const PORT = Number(process.env.PORT ?? 8787);
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
 const NET_HZ = Number(process.env.NET_HZ ?? 5); // broadcast rate (<= TICK_HZ) — caps egress
 const NET_EVERY = Math.max(1, Math.round(TICK_HZ / NET_HZ));
 const COOLDOWN_MS = Number(process.env.COOLDOWN_MS ?? 3 * 60 * 1000); // 3-minute prompt cooldown
-const BOT_WAIT_MS = Number(process.env.BOT_WAIT_MS ?? 60_000); // wait this long for a human, then fall back to a bot
 // DEV art review: DEV_SPAWN=tank,nod_jet,… spawns those unit types for every human at battle start (defensive camp, near base).
 const DEV_SPAWN = (process.env.DEV_SPAWN ?? "").split(",").map((t) => t.trim()).filter((t) => t in UNIT_STATS) as UnitType[];
 // DEV_ENEMY=… spawns those types for the opponent just beyond the DEV_SPAWN grid (aggressive), so a fight starts at once.
@@ -26,11 +23,9 @@ const DEV_ENEMY = (process.env.DEV_ENEMY ?? "").split(",").map((t) => t.trim()).
 const DOCTRINE_WAIT_MS = Number(process.env.DOCTRINE_WAIT_MS ?? 20_000); // backstop: auto-start if a human hasn't picked a doctrine (client picker is 15s)
 const BUILD_RADIUS = Number(process.env.BUILD_RADIUS ?? 32 * GRID_SCALE); // buildings must be placed within this many tiles of your base
 
-// Date.now() is banned inside the sim, but cooldowns are wall-clock UX, not sim state.
-const epoch0 = Date.now() - Number(process.hrtime.bigint() / 1_000_000n);
-const wallClock = () => Number(process.hrtime.bigint() / 1_000_000n) + epoch0;
+const wallClock = () => gameClock.now;
 
-interface Member { ws: WebSocket; player: number }
+interface Member { ws: Receiver; player: number }
 interface Room {
   id: number;
   game: GameState;
@@ -39,21 +34,14 @@ interface Room {
   advisors: (AdvisorRunner | null)[]; // investment advisor per player
   decisions: (DecisionRunner | null)[]; // strategic-fork engine per player
   bot: boolean;
+  botForges: number[];
   netTick: number;
   over: boolean;
   started: boolean; // the sim is PAUSED until every human has picked an army doctrine (or the backstop fires)
   chosen: boolean[]; // per player: has an army doctrine been selected? (bots are pre-chosen)
-  startTimer: ReturnType<typeof setTimeout> | null; // server backstop: auto-start if a human stalls on the picker
-  interval: ReturnType<typeof setInterval>;
 }
-
-const rooms = new Set<Room>();
-const roomOf = new Map<WebSocket, Room>();
-let roomSeq = 1;
-let waiting: { ws: WebSocket; timer: ReturnType<typeof setTimeout> } | null = null;
-
-const send = (ws: WebSocket, msg: ServerMsg) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
-const sendState = (ws: WebSocket, g: GameState, player: number, includeShots = false) => {
+const send = (receive: Receiver, msg: ServerMsg) => receive(msg);
+const sendState = (ws: Receiver, g: GameState, player: number, includeShots = false) => {
   const b = playerBonus(g, player);
   send(ws, {
     type: "state", tick: g.tick, gridW: GRID_W, gridH: GRID_H, seed: g.seed,
@@ -78,36 +66,38 @@ const sendState = (ws: WebSocket, g: GameState, player: number, includeShots = f
     ...computeVisibleState(g, player), you: player,
   });
 };
-const sendOwnCamps = (ws: WebSocket, g: GameState, player: number) =>
+const sendOwnCamps = (ws: Receiver, g: GameState, player: number) =>
   send(ws, { type: "camps", camps: g.players[player].camps, fieldGeneral: g.players[player].fieldGeneral, advisor: g.players[player].advisor, turretBudget: g.players[player].turretBudget, activeOrder: g.players[player].fieldOrder?.label ?? null });
 
 // every user message APPENDS to a commander's memory (kept to the last ~14 lines)
 const appendMemory = (cur: string, msg: string): string => {
   const add = msg.trim();
   if (!add) return cur;
-  return (cur + "\n• " + add).split("\n").map((s) => s.trim()).filter(Boolean).slice(-14).join("\n");
+  return (cur + "\n• " + add).split("\n").map((s) => s.trim()).filter(Boolean).slice(-14).join("\n").slice(-4000);
 };
 
-// (re)compile one camp general from its full memory → native doctrine spec + unit mix. Cooldown-gated
-// by the caller; this just runs the compile and pushes the result. Used by both the single-camp edit
-// and the broadcast "command" (which recompiles every off-cooldown camp).
-async function recompileCamp(ws: WebSocket, g: GameState, player: number, camp: Camp, cooldownMs = COOLDOWN_MS) {
-  camp.compiling = true;
-  sendOwnCamps(ws, g, player); // reflect "compiling…"
-  try {
-    const trainable = trainableFor(g.players[player].faction);
-    const { spec, mix, source } = await compilePolicy(camp.prompt, trainable);
-    camp.spec = spec;
-    // only accept a mix that actually trains this faction's units (a stub/foreign mix would zero production)
-    if (mix && trainable.some((u) => (mix[u] ?? 0) > 0)) camp.production.mix = mix;
-    send(ws, { type: "notice", level: "info", text: `${camp.label} retrained via ${source}.` });
-  } catch (err) {
-    send(ws, { type: "notice", level: "error", text: `${camp.label} retrain failed (${(err as Error).message}).` });
-  } finally {
-    camp.compiling = false;
+// A newer order can finish locally while an older Bedrock request is still in flight.
+const pending = new WeakMap<Camp, symbol>();
+async function recompileCamps(ws: Receiver, g: GameState, player: number, camps: Camp[], cooldownMs: number) {
+  const request = Symbol();
+  for (const camp of camps) {
+    pending.set(camp, request);
+    camp.compiling = true;
     camp.cooldownUntil = wallClock() + cooldownMs;
-    sendOwnCamps(ws, g, player);
   }
+  sendOwnCamps(ws, g, player);
+  const trainable = trainableFor(g.players[player].faction);
+  const results = await compilePolicies(camps.map(({ id, prompt }) => ({ id, prompt })), g.players[player].faction);
+  camps.forEach((camp, i) => {
+    if (pending.get(camp) !== request) return;
+    pending.delete(camp);
+    camp.compiling = false;
+    const { spec, mix, source } = results[i];
+    camp.spec = spec;
+    if (mix && trainable.some(u => (mix[u] ?? 0) > 0)) camp.production.mix = mix;
+    send(ws, { type: "notice", level: "info", text: `${camp.label} retrained via ${source}.` });
+  });
+  sendOwnCamps(ws, g, player);
 }
 
 // Spawn a player's opening forces — uses their (already-set) faction's turret + roster units.
@@ -119,12 +109,20 @@ function seed(g: GameState, player: number, bot: boolean) {
 }
 const randFaction = (): Faction => FACTIONS[Math.floor(Math.random() * FACTIONS.length)];
 
-function createRoom(humans: WebSocket[], bot: boolean) {
-  const mapSeed = (Math.floor(Math.random() * 0x100000000) ^ ((roomSeq + 1) * 2654435761)) >>> 0; // fresh per match (random + room counter), stable within it
+// Save only mutable solo state. The large terrain grid and routing fields
+// are rebuilt from the original map seed, and visual effects expire on reload.
+export function checkpoint(room:Room) {
+  if (!room.bot || !room.started || room.over) return null;
+  const {flow,passGrid,dynFlow,shots,deaths,ufx,...game}=room.game;
+  return {version:1,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
+    advisor:room.advisors[0]?.checkpoint()};
+}
+export type Snapshot = NonNullable<ReturnType<typeof checkpoint>>;
+export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, saved?:Snapshot) {
   const game = newGame(mapSeed);
   const members: Member[] = humans.map((ws, i) => ({ ws, player: i }));
   const runners: (FieldGeneralRunner | null)[] = [createFieldGeneral(0), bot ? null : createFieldGeneral(1)];
-  const advisors: (AdvisorRunner | null)[] = [createAdvisor(0), bot ? null : createAdvisor(1)];
+  const advisors: (AdvisorRunner | null)[] = [createAdvisor(0,saved?.advisor), bot ? null : createAdvisor(1)];
   const decisions: (DecisionRunner | null)[] = [createDecisionRunner(0), bot ? null : createDecisionRunner(1)];
 
   // the sim stays PAUSED until every HUMAN picks a doctrine + faction; non-human (bot) slots are pre-chosen.
@@ -132,34 +130,40 @@ function createRoom(humans: WebSocket[], bot: boolean) {
   for (const m of members) isHuman[m.player] = true;
   const chosen = [0, 1].map((i) => !isHuman[i]);
   // Bots get a random faction + opening forces now; humans are seeded when they pick (see chooseArmyDoctrine).
-  for (const i of [0, 1]) if (!isHuman[i]) { setFaction(game, i, randFaction()); seed(game, i, true); }
+  if (!saved) for (const i of [0, 1]) if (!isHuman[i]) { setFaction(game, i, randFaction()); seed(game, i, true); }
 
+  restoreBeacons(saved?.beacons ?? []);
+  if (saved) {
+    Object.assign(game, saved.game);
+    chosen.fill(true);
+  }
   const room: Room = {
-    id: roomSeq++, game, members, runners, advisors, decisions, bot, netTick: 0, over: false,
-    started: false, chosen, startTimer: null,
-    interval: setInterval(() => tickRoom(room), 1000 / TICK_HZ),
+    id: mapSeed, game, members, runners, advisors, decisions, bot, botForges: saved?.botForges ?? [], netTick: game.tick, over: false,
+    started: !!saved, chosen,
   };
-  // backstop: if a human never picks, force-start shortly after the client's 15s picker would auto-pick
-  room.startTimer = setTimeout(() => startMatch(room), DOCTRINE_WAIT_MS);
-  rooms.add(room);
   for (const m of members) {
-    roomOf.set(m.ws, room);
+
+    if (saved) {
+      sendOwnCamps(m.ws,game,m.player);
+      sendState(m.ws,game,m.player);
+      send(m.ws,{type:"notice",level:"info",text:"Solo battle resumed from this tab."});
+      continue;
+    }
     send(m.ws, { type: "notice", level: "info", text: `Matched — you are Player ${m.player + 1} (vs ${bot ? "bot" : "human"}). Pick your doctrine to begin.` });
     sendOwnCamps(m.ws, game, m.player);
     sendState(m.ws, game, m.player);
     send(m.ws, { type: "doctrineOffer", current: game.players[m.player].armyDoctrine, faction: game.players[m.player].faction }); // pick a faction + build identity (sim is paused until chosen)
   }
-  console.log(`[room ${room.id}] created · ${bot ? "vs bot" : "PvP"} · awaiting doctrine pick · ${rooms.size} active`);
+  return room;
 }
 
 // Begin the match once doctrines are locked in — unpauses the sim loop. Idempotent.
-function startMatch(room: Room) {
+export function startMatch(room: Room) {
   if (room.started || room.over) return;
   // backstop: any human who never picked gets seeded now with the default faction so they aren't empty.
   const human = [false, false]; for (const m of room.members) human[m.player] = true;
   for (let i = 0; i < room.chosen.length; i++) if (human[i] && !room.chosen[i]) { seed(room.game, i, false); room.chosen[i] = true; }
   room.started = true;
-  if (room.startTimer) { clearTimeout(room.startTimer); room.startTimer = null; }
   for (const m of room.members) DEV_SPAWN.forEach((t, i) => { // laid out in a grid out in the open, in front of the base
     const b = room.game.bases[m.player], dir = m.player === 0 ? -1 : 1;
     const x = Math.max(0, Math.min(GRID_W - 1, Math.round(b.x + ((i % 6) - 2.5) * 4 * GRID_SCALE)));
@@ -173,12 +177,19 @@ function startMatch(room: Room) {
     spawnUnit(room.game, foe, "aggressive", t, { x, y });
   });
   for (const m of room.members) send(m.ws, { type: "notice", level: "info", text: "▸ Doctrine locked — battle begins." });
-  console.log(`[room ${room.id}] battle begins`);
 }
 
-function tickRoom(room: Room) {
+export function tickRoom(room: Room) {
   if (room.over || !room.started) return; // PAUSED until doctrines are picked — sim does not advance
   const g = room.game;
+  while (room.botForges.length && room.botForges[0] <= g.tick) {
+    room.botForges.shift();
+    const a=Math.floor(Math.random()*5), b=Math.floor(Math.random()*5);
+    const inventory=g.players[1].artifacts;
+    inventory[a]=Math.max(inventory[a],a===b?2:1);
+    inventory[b]=Math.max(inventory[b],1);
+    forgeUltimate(g,1,a,b);
+  }
   step(g);
 
   // each human player's field general evaluates (event-gated); notices go only to that player
@@ -199,8 +210,6 @@ function tickRoom(room: Room) {
       sendState(m.ws, g, m.player);
       send(m.ws, { type: "gameover", won: m.player === winner });
     }
-    clearInterval(room.interval);
-    console.log(`[room ${room.id}] over · player ${winner + 1} won`);
     return;
   }
 
@@ -212,49 +221,8 @@ function tickRoom(room: Room) {
   }
 }
 
-const wss = new WebSocketServer({ port: PORT });
-wss.on("connection", (ws, req) => {
-  // ?solo → straight into a bot match, never paired with a waiting human (dev/testing clients)
-  const solo = new URL(req.url ?? "/", "http://localhost").searchParams.has("solo");
-  if (solo) createRoom([ws], true);
-  // matchmaking: pair with a waiting human, else wait briefly then fall back to a bot room
-  else if (waiting && waiting.ws !== ws && waiting.ws.readyState === WebSocket.OPEN) {
-    clearTimeout(waiting.timer);
-    const other = waiting.ws;
-    waiting = null;
-    createRoom([other, ws], false);
-  } else {
-    send(ws, { type: "notice", level: "info", text: "Searching for an opponent…" });
-    waiting = { ws, timer: setTimeout(() => { if (waiting?.ws === ws) { waiting = null; createRoom([ws], true); } }, BOT_WAIT_MS) };
-  }
-
-  ws.on("close", () => handleClose(ws));
-  ws.on("message", async (raw) => {
-    let msg: ClientMsg;
-    try { msg = JSON.parse(raw.toString()); } catch { return; }
-    // never let a single malformed/unexpected message crash the process (and every room with it)
-    try { await handle(ws, msg); } catch (err) { console.warn(`[handle] ${(err as Error).message}`); }
-  });
-});
-
-function handleClose(ws: WebSocket) {
-  if (waiting?.ws === ws) { clearTimeout(waiting.timer); waiting = null; return; }
-  const room = roomOf.get(ws);
-  if (!room) return;
-  roomOf.delete(ws);
-  room.members = room.members.filter((m) => m.ws !== ws);
-  for (const m of room.members) send(m.ws, { type: "notice", level: "info", text: "Opponent left the match." });
-  if (room.members.length === 0) { clearInterval(room.interval); if (room.startTimer) clearTimeout(room.startTimer); rooms.delete(room); console.log(`[room ${room.id}] closed · ${rooms.size} active`); }
-}
-
-async function handle(ws: WebSocket, msg: ClientMsg) {
-  // skip the matchmaking wait → start a single-player bot match immediately
-  if (msg.type === "skipToBot") {
-    if (waiting?.ws === ws) { clearTimeout(waiting.timer); waiting = null; createRoom([ws], true); }
-    return;
-  }
-  const room = roomOf.get(ws);
-  if (!room || room.over) return;
+export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
+  if (room.over) return;
   const member = room.members.find((m) => m.ws === ws);
   if (!member) return;
   const g = room.game;
@@ -373,7 +341,7 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
   if (msg.type === "editFieldGeneral") {
     const fgn = g.players[player].fieldGeneral;
     fgn.prompt = appendMemory(fgn.prompt, msg.prompt);
-    room.runners[player]?.resetGate(); // apply on next decision (still bounded by 30s floor)
+    room.runners[player]?.resetGate(); // apply on next decision (still bounded by the three-minute floor)
     sendOwnCamps(ws, g, player);
     send(ws, { type: "notice", level: "info", text: `${fgn.label} noted it — applies on next field decision.` });
     return;
@@ -444,14 +412,7 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
       // single-player: 5s later the bot opponent forges a RANDOM ultimate from its own army, so the AI keeps pace.
       const foe = player === 0 ? 1 : 0;
       if (room.bot && !room.members.some((m) => m.player === foe)) {
-        setTimeout(() => {
-          if (room.over) return;
-          const a = Math.floor(Math.random() * 5), b = Math.floor(Math.random() * 5); // any of the 15 artifact pairs
-          const fp = g.players[foe];
-          fp.artifacts[a] = Math.max(fp.artifacts[a], a === b ? 2 : 1); // top up so the bot can always forge
-          fp.artifacts[b] = Math.max(fp.artifacts[b], 1);
-          forgeUltimate(g, foe, a, b);
-        }, 5000);
+        room.botForges.push(g.tick + 5*TICK_HZ);
       }
     } else {
       send(ws, { type: "notice", level: "error", text: "Not enough artifacts to forge that ultimate." });
@@ -469,14 +430,11 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
       send(ws, { type: "notice", level: "info", text: `Noted for ${camp.label} — doctrine recompiles in ${Math.ceil((camp.cooldownUntil - now) / 1000)}s.` });
       return;
     }
-    await recompileCamp(ws, g, player, camp);
+    await recompileCamps(ws, g, player, [camp], COOLDOWN_MS);
     return;
   }
 
-  // ONE order → the whole staff. Each commander gets the order in its memory and applies the parts
-  // relevant to its own role: the field general & advisor on their next event-gated decision, and
-  // every camp general recompiles its doctrine now (those still on cooldown just bank the memory and
-  // recompile when it lifts). This is the single command box the player types into.
+  // Broadcasts update the whole staff immediately, bypassing the individual edit cooldown.
   if (msg.type === "command") {
     const text = String(msg.text ?? "").trim();
     if (!text) return;
@@ -486,15 +444,7 @@ async function handle(ws: WebSocket, msg: ClientMsg) {
     for (const camp of p.camps) camp.prompt = appendMemory(camp.prompt, text);
     sendOwnCamps(ws, g, player); // memory now visible on every commander card
     send(ws, { type: "notice", level: "info", text: `▸ EXECUTIVE ORDER to all commanders: "${text.length > 70 ? text.slice(0, 70) + "…" : text}"` });
-    // EXECUTIVE ORDER = instant. Every camp general recompiles its doctrine + unit mix RIGHT NOW
-    // (bypassing the cooldown), so production, ratios, and field tactics all shift at once.
-    for (const camp of p.camps) void recompileCamp(ws, g, player, camp, 0);
+    await recompileCamps(ws, g, player, p.camps, 0);
     return;
   }
 }
-
-console.log(
-  `agiwar server on :${PORT} · sim ${TICK_HZ}Hz · net ${NET_HZ}Hz · cooldown ${COOLDOWN_MS / 1000}s · bot-wait ${BOT_WAIT_MS / 1000}s · ` +
-    `compiler ${process.env.BEDROCK_MODEL_ID ?? "us.anthropic.claude-sonnet-4-6"} · ` +
-    `field-general ${process.env.FIELD_GENERAL === "off" ? "OFF" : "event-gated/" + (process.env.FG_MODEL_ID ?? "haiku-4-5")}`
-);

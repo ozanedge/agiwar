@@ -66,6 +66,11 @@ const SANDSTORM_KILL_TICKS = Math.max(1, Math.round(SANDSTORM_TICKS * 0.85)); //
 const SANDSTORM_COOLDOWN_TICKS = Math.round(20 * TICK_HZ); // breather after a storm before it can recur
 // last tick each unit was fired upon (by an enemy) — lets nearby allies rally to a unit in a fight.
 const underAttack = new Map<number, number>();
+export function supportBeacons() { return [...underAttack.entries()]; }
+export function restoreBeacons(entries: [number, number][]) {
+  underAttack.clear();
+  for (const [id, tick] of entries) underAttack.set(id, tick);
+}
 const groundHeight = (g: GameState, x: number, y: number) => heightAt(x, y, g.seed, GRID_W, GRID_H);
 // extra attack range + sight (in fine cells) from standing on high ground — a big positional edge
 const hgBonus = (g: GameState, x: number, y: number) => highGroundBonus(groundHeight(g, x, y));
@@ -1156,6 +1161,11 @@ export function step(g: GameState) {
   for (const u of g.units) decide(g, u);
   occ = null;
   fireUltimates(g); // ULTIMATES: strikes/spawns/heals — strike kills flow through the casualty pass below
+  // Aircraft repairs can overwrite this tick's damage. Enforce the final
+  // wipe after repairs and ultimate effects, including any late reinforcements.
+  if (g.sandstorm && g.tick - g.sandstorm.from + 1 >= SANDSTORM_KILL_TICKS) {
+    for (const u of g.units) u.hp = 0;
+  }
 
   // tally casualties this tick → recent losses (drags morale). The sandstorm is an act of nature, not
   // a defeat — units lost to it don't crater morale (else both armies would rebuild demoralized).

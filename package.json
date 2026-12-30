@@ -1,13 +1,13 @@
 {
-  "name": "agiwar",
+  "name": "agiwar-invites",
   "private": true,
-  "version": "0.0.1",
-  "description": "Low-APM doctrine RTS: you author AI generals, they train autonomous armies.",
-  "workspaces": ["apps/web", "server"],
+  "type": "module",
   "scripts": {
-    "dev:server": "npm --workspace @agiwar/server run dev",
-    "dev:web": "npm --workspace @agiwar/web run dev",
-    "dev": "echo 'Run in two terminals: npm run dev:server  &  npm run dev:web'",
-    "typecheck": "npm --workspace @agiwar/server run typecheck"
-  }
+    "dev": "node scripts/dev.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "check": "tsc -p apps/web && tsc -p server"
+  },
+  "dependencies": { "pixi.js": "8.19.0" },
+  "devDependencies": { "esbuild": "0.28.1", "typescript": "5.9.3", "vite": "5.4.21" }
 }

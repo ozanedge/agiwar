@@ -1,60 +1,11 @@
-# agiwar
+# AGIWAR friends edition
 
-A low-APM, browser-based real-time strategy game. You don't micro units — you **author
-the AI generals that train them**. Each general's natural-language doctrine is *compiled*
-(by an LLM) into a behavior spec that autonomous units execute in real time.
+Use **Tactical view** in the top bar for a lightweight map of live positions and shots. **Battle view** switches back. The game switches automatically if the graphics context is lost or multiple frames fail.
 
-Lives at **skynetops.ai/agiwar**. Separate repo + infrastructure from the flight-tracking
-demo, same AWS account (`<AWS_ACCOUNT_ID>`, us-west-2) and GitHub org (`ozan-skynetops`).
+Solo battles save in this tab's session storage every five game seconds when storage is available. Reloading the same tab resumes the latest save. Starting a new match clears it. Camera position, explored terrain and pending choice prompts reset on reload. Multiplayer battles use the existing matchmaking rules and do not resume from a local save.
 
-## Concept
+This is a standalone Sites port of AGIWAR. Run `npm ci`, `npm run check`, `npm run build`, `npm test`, then `npm run dev` with Node 24. The local test passphrase appears in scripts/dev.mjs. The production Worker has no password fallback. Configure GAME_PASSWORD as a Sites secret (at least 16 characters), and redeploy after rotating it. That invalidates previous sessions.
 
-- **3 camp generals** (Aggressive / Recon / Defensive). Editing a general's prompt recompiles
-  the doctrine for *all troops in that camp*. Retraining has a **3-minute cooldown**.
-- **1 field general**, every ~15s, can issue a **time-boxed override** (e.g. "push the enemy
-  base", "recall to defend"). Units obey for the duration, then **revert to their native
-  training** — native doctrine is a unit's permanent identity; overrides are visibly transient.
-- The LLM is only a **policy compiler** (style → clamped JSON spec). It never runs in the
-  per-tick hot loop, so the sim stays cheap, deterministic, and cheat-resistant.
+The landing page is accessible without a ChatGPT account. All game code, art and match operations require a signed 24-hour invite cookie. The two oldest available players share a match. Each tab gets its own random seat ID. The database assigns the common map, time and order sequence. Browsers run the same rules in dedicated workers. This is designed for friends who trust each other. Browsers receive both players' orders to simulate the same battle, so keep private data out of orders. The server prunes inactive matches and their orders after ten minutes on subsequent joins. Bot matches and keyword processing are entirely local.
 
-## Architecture
-
-```
-skynetops.ai/agiwar  ──(Vercel rewrite)──►  apps/web  (Pixi client)
-                                                │ wss://
-rt.agiwar.skynetops.ai  ──(LB)──►  server  (Node, stateful, fixed-tick sim)  ──►  Bedrock (Sonnet 4.6)
-```
-
-- `shared/` — protocol + `BehaviorSpec` + clamp/validate + doctrine presets + stub compiler
-- `server/` — server-authoritative fixed-tick sim, utility/rule tactical layer, WS, cooldown
-- `apps/web/` — Pixi renderer, native-doctrine badges, doctrine editors, field-order buttons
-- `infra/` — Terraform for a **brand-new EKS cluster in its own VPC** (max isolation)
-- `deploy/` — Dockerfile + k8s manifests for the realtime server
-
-## Run locally
-
-```bash
-npm install
-# terminal 1 — game server (uses AWS profile 'skynetops' for Bedrock; falls back to a
-# deterministic keyword compiler if AWS is unreachable, so it always runs)
-AWS_PROFILE=skynetops npm run dev:server
-# terminal 2 — web client
-npm run dev:web   # http://localhost:5173
-```
-
-Open the client, edit a general's doctrine, click **Retrain**, and watch that camp's units
-change behavior. Two different prompts → two visibly different armies. That's the hook.
-
-## Status
-
-Built + verified:
-- Deterministic fixed-tick sim; all **4 generals per player** are prompt-editable (3 camps →
-  compiled doctrine on a 3-min cooldown; 1 field general → live, **event-gated** overrides).
-- **Two-player matchmaking**: two humans pair into a PvP room; a solo player falls back to a bot.
-- **Fog of war**: you only see enemy units/base within vision of your own units — so recon pays off.
-- Sonnet 4.6 camp compiler + Haiku 4.5 field general (real Bedrock), with an offline stub fallback.
-- Native-doctrine badges + time-boxed override/revert; low-egress split protocol; win condition.
-
-Next: replays (cheap given the deterministic command stream), ranked/lobbies, richer unit types,
-the utility-AI behavior layer (vs. today's fixed-parameter spec). Deploy seams (EKS/Vercel) are
-authored but not provisioned.
+This branch contains the standalone Sites edition. The original WebSocket and Render deployment remains on `deploy/render-invite`. The local build works without a Sites account. For a hosted build, use the target project's own `.openai/hosting.json` with the D1 binding named `DB`. Keep that file and production credentials out of Git.

@@ -3,6 +3,7 @@ dist/
 *.log
 .env
 .env.*
+.openai/hosting.json
 .DS_Store
 # terraform
 infra/.terraform/
