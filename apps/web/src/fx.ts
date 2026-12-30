@@ -3,7 +3,8 @@
 // subtracted from y when drawn, so sparks arc up and fall back, smoke rises, scorch stays flat.
 //   ground — scorch marks + dust rings (under units)
 //   smoke  — smoke, dust, dirt (normal blend, above units)
-//   glow   — fire, flashes, tracers, sparks, beams (ADDITIVE — reads as emitted light)
+//   glow   — fire, flashes, tracers, sparks, beams (normal alpha blend)
+import { beamCore, beamEnvelope, lowFlash } from "./lighting";
 import { ordnance } from "./ordnance";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 
@@ -21,14 +22,14 @@ function ramp(r: number[], t: number): number {
   return r[r.length - 1];
 }
 export const RAMP = {
-  fire: [0, 0xfff2c0, 0.1, 0xffc260, 0.3, 0xf07a22, 0.55, 0xa8401a, 0.8, 0x4a3328, 1, 0x3a3430],
-  hot: [0, 0xffffff, 0.2, 0xfff0a0, 0.6, 0xffa030, 1, 0xc0400f],
+  fire: [0, 0xfac574, 0.1, 0xfda64d, 0.3, 0xf07a22, 0.55, 0xa8401a, 0.8, 0x4a3328, 1, 0x3a3430],
+  hot: [0, 0xffce80, 0.2, 0xfeb653, 0.6, 0xffa030, 1, 0xc0400f],
   smoke: [0, 0xff9858, 0.14, 0x7c6767, 0.46, 0xa6a0ab, 1, 0xe3e4eb],
   whiteSmoke: [0, 0xd8d6d0, 1, 0x9c9a95],
   dust: [0, 0xa8946e, 1, 0x7a6c54],
-  plasma: [0, 0xffffff, 0.2, 0xbfe8ff, 0.6, 0x4fa8ff, 1, 0x1a3a90],
-  red: [0, 0xffffff, 0.2, 0xffc0b0, 0.6, 0xff4a2a, 1, 0x801008],
-  purple: [0, 0xffffff, 0.2, 0xe6c8ff, 0.6, 0xa860ff, 1, 0x3a1070],
+  plasma: [0, 0x9ecbeb, 0.2, 0x6ab3dc, 0.6, 0x4fa8ff, 1, 0x1a3a90],
+  red: [0, 0xf79f77, 0.2, 0xe5785b, 0.6, 0xff4a2a, 1, 0x801008],
+  purple: [0, 0xd4a7ef, 0.2, 0xbe95df, 0.6, 0xa860ff, 1, 0x3a1070],
 };
 
 // ---------- procedural textures ----------
@@ -136,7 +137,7 @@ export interface PartOpts {
   life: number; s0: number; s1?: number; a0?: number; a1?: number; fadeIn?: number; rot?: number; vr?: number; ramp?: number[]; tint?: number;
   stretch?: number; squash?: number; bounce?: boolean;
 }
-interface Beam { kind: "laser" | "rail" | "tesla"; x1: number; y1: number; x2: number; y2: number; t0: number; life: number; color: number; width: number; seed: number; lastSpark: number }
+interface Beam { kind: "laser" | "rail" | "tesla"; x1: number; y1: number; x2: number; y2: number; t0: number; life: number; color: number; width: number; seed: number }
 interface Emitter { x: number; y: number; t0: number; life: number; size: number; next: number; kind: "burn" | "smolder" }
 
 const MAX_PARTS = 2600;
@@ -151,7 +152,6 @@ export class Fx {
   readonly T: ReturnType<typeof buildTextures>;
   constructor() {
     TEX ??= buildTextures(); this.T = TEX;
-    this.glow.blendMode = "add"; this.beamG.blendMode = "add";
     this.glow.addChild(this.beamG);
   }
   clearForSeek() {
@@ -166,7 +166,6 @@ export class Fx {
   take(tex: Texture, tint = 0xffffff, layer: Layer = "glow"): Sprite {
     const s = this.pool[layer].pop() ?? new Sprite();
     s.texture = tex; s.anchor.set(0.5); s.visible = true; s.alpha = 1; s.rotation = 0; s.scale.set(1); s.tint = tint;
-    s.blendMode = layer === "glow" ? "add" : "normal";
     this.layerOf(layer).addChild(s);
     return s;
   }
@@ -178,11 +177,10 @@ export class Fx {
     const layer = o.layer ?? "glow";
     const s = this.pool[layer].pop() ?? new Sprite();
     s.texture = o.tex; s.anchor.set(o.tex === this.T.muzzle ? 0 : 0.5, 0.5); s.visible = true;
-    if (layer === "glow") s.blendMode = "add"; else s.blendMode = "normal";
     this.layerOf(layer).addChild(s);
     const p: Part = {
       s, layer, x: o.x, y: o.y, z: o.z ?? 0, vx: o.vx ?? 0, vy: o.vy ?? 0, vz: o.vz ?? 0, grav: o.grav ?? 0, drag: o.drag ?? 0,
-      age: 0, life: o.life, s0: o.s0, s1: o.s1 ?? o.s0, a0: o.a0 ?? 1, a1: o.a1 ?? 0, fadeIn: o.fadeIn ?? 0, rot: o.rot ?? 0, vr: o.vr ?? 0,
+      age: 0, life: o.life, s0: o.s0, s1: o.s1 ?? o.s0, a0: o.a0 ?? 1, a1: o.a1 ?? 0, fadeIn: o.fadeIn ?? (layer === "glow" ? Math.min(38, o.life * .3) : 0), rot: o.rot ?? 0, vr: o.vr ?? 0,
       ramp: o.ramp ?? null, tint: o.tint ?? 0xffffff, stretch: o.stretch ?? 0, squash: o.squash ?? 1, base: (o.tex.width || 64), bounce: o.bounce,
     };
     this.parts.push(p); this.apply(p);
@@ -198,7 +196,7 @@ export class Fx {
       s.rotation = Math.atan2(vy, vx); s.scale.set(sc * (1 + sp * p.stretch), sc * 3.65);
     } else { s.rotation = p.rot; s.scale.set(sc, sc * p.squash); }
     let a = lerp(p.a0, p.a1, k); if (p.fadeIn > 0 && p.age < p.fadeIn) a *= p.age / p.fadeIn;
-    s.alpha = Math.max(0, a);
+    s.alpha = Math.min(1, Math.max(0, a));
     s.tint = p.ramp ? ramp(p.ramp, k) : p.tint;
   }
 
@@ -235,12 +233,14 @@ export class Fx {
   }
 
   // ---------- building blocks ----------
-  flash(x: number, y: number, r: number, color = 0xfff0c0, life = 110, z = 0) {
-    this.part({ tex: this.T.glow, x, y, z, life, s0: r, s1: r * 1.3, a0: 1, a1: 0, tint: color });
-    this.part({ tex: this.T.flare, x, y, z, life: life * 0.8, s0: r * 0.8, s1: r * 1.1, a0: 0.9, a1: 0, tint: 0xffffff, rot: Math.random() * TAU });
+  flash(x: number, y: number, r: number, color = 0xffbf6e, life = 110, z = 0) {
+    if (lowFlash) return;
+    this.part({ tex: this.T.glow, x, y, z, life, s0: r, s1: r * 1.3, a0: .54, a1: 0, tint: color });
+    this.part({ tex: this.T.flare, x, y, z, life: life * 0.8, s0: r * 0.8, s1: r * 1.1, a0: .46, a1: 0, tint: color, rot: Math.random() * TAU });
   }
   light(x: number, y: number, r: number, color = 0xff8a30, life = 260, a = 0.35) { // ground light pool cast by a blast
-    this.part({ tex: this.T.glow, x, y, life, s0: r, s1: r * 1.2, a0: a, a1: 0, tint: color, squash: 0.5 });
+    if (lowFlash) return;
+    this.part({ tex: this.T.glow, x, y, life, s0: r, s1: r * 1.2, a0: a * .64, a1: 0, tint: color, squash: 0.5 });
   }
   flame(x: number, y: number, size: number, z = 0, vz?: number) {
     this.part({ tex: this.T.flame[(Math.random() * 3) | 0], layer: "fire", x, y, z: z + rand(0, 2) * size, vx: rand(-4, 4), vy: rand(-2, 2), vz: vz ?? rand(16, 30) * size, drag: 1.5,
@@ -251,6 +251,7 @@ export class Fx {
       life: o.life ?? rand(1600, 2600), s0: 3 * size, s1: 8 * size, a0: o.a ?? 0.6, a1: 0, fadeIn: 120, ramp: o.color ?? (o.dark === false ? RAMP.whiteSmoke : RAMP.smoke), rot: Math.random() * TAU, vr: rand(-0.4, 0.4) });
   }
   sparks(x: number, y: number, n: number, speed: number, o: { z?: number; color?: number[]; up?: number; size?: number; dir?: number; spread?: number; life?: number } = {}) {
+    if (lowFlash) n = Math.floor(n * .25);
     for (let i = 0; i < n; i++) {
       const a = o.dir != null ? o.dir + rand(-1, 1) * (o.spread ?? 0.8) : Math.random() * TAU, sp = speed * rand(0.4, 1.1);
       this.part({ tex: this.T.streak, x, y, z: o.z ?? 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.55, vz: rand(0.2, 1) * (o.up ?? speed * 0.6), grav: 260, drag: 1.2,
@@ -283,14 +284,14 @@ export class Fx {
   explosion(x: number, y: number, size: number, o: { air?: boolean; z?: number; ramp?: number[]; scorch?: boolean; smoke?: number; sparks?: number; dirt?: boolean } = {}) {
     const z = o.z ?? 0, R = o.ramp ?? RAMP.fire;
     const hot=R===RAMP.fire, color=hot?0xff912e:ramp(R,.4);
-    // Brief white detonation followed by a much slower, rising fire front.
+    // Brief colored detonation followed by a much slower, rising fire front.
     // Keep the center small and let the incandescent edges carry the detail.
-    this.flash(x,y,12*size,hot?0xffd394:color,95+24*size,z+3*size);
-    this.part({tex:this.T.flare,x,y,z:z+3*size,life:185,s0:16*size,s1:34*size,
-      a0:.94,squash:.28,tint:color});
+    this.flash(x,y,12*size,hot?0xfbb65f:color,95+24*size,z+3*size);
+    if(!lowFlash)this.part({tex:this.T.flare,x,y,z:z+3*size,life:185,s0:16*size,s1:34*size,
+      a0:.49,squash:.28,tint:color});
     if(!o.air)this.light(x,y,40*size,color,470+85*size,.52);
     this.part({tex:this.T.glow,x,y,z:z+4*size,vz:12*size,life:380+80*size,
-      s0:9*size,s1:14*size,a0:.52,ramp:hot?RAMP.hot:R});
+      s0:9*size,s1:14*size,a0:.32,ramp:hot?RAMP.hot:R});
     const count=Math.round(6+size*3);
     const phase=Math.random()*TAU;
     const textures=hot?this.T.flame:this.T.fire;
@@ -302,7 +303,7 @@ export class Fx {
       this.part({tex:textures[i%3],layer:"fire",x:x+dx*4,y:y+dy*2,z:z+size*rand(1,5),
         vx:dx*48,vy:dy*27,vz:(67-reach*36)*size,drag:3.35,
         life:(800-320*reach)*rand(.83,1.23)*(.9+.13*size),s0:3.6*size,s1:rand(9,15)*size,
-        a0:1.18,a1:0,fadeIn:25+i*5,rot:a,vr:rand(-2.2,2.2),ramp:hot?cooling:R});
+        a0:1,a1:0,fadeIn:60+i*5,rot:a,vr:rand(-2.2,2.2),ramp:hot?cooling:R});
     }
     // smoke: darker, longer, rising column that takes over from the fireball
     const ns = Math.round((o.smoke ?? 1) * (3 + size * 2));
@@ -330,10 +331,11 @@ export class Fx {
   }
   /** Muzzle flash pointing along `dir` (screen radians). */
   muzzle(x: number, y: number, dir: number, size: number, o: { smoke?: boolean; color?: number; blast?: boolean } = {}) {
-    const c = o.color ?? 0xffd890;
-    const p = this.part({ tex: this.T.muzzle, x, y, life: 70 + 30 * size, s0: 9 * size, s1: 11 * size, a0: 1, a1: 0, tint: c, rot: dir, squash: 0.9 });
-    if (p) p.s.anchor.set(0, 0.5);
-    this.part({ tex: this.T.glow, x, y, life: 90, s0: 5 * size, s1: 7 * size, a0: 0.9, a1: 0, tint: c });
+    const c = o.color ?? 0xf8b767;
+    if (!lowFlash) {
+      this.part({ tex: this.T.muzzle, x, y, life: 90 + 30 * size, s0: 8 * size, s1: 10 * size, a0: .77, tint: c, rot: dir, squash: .8 });
+      this.part({ tex: this.T.glow, x, y, life: 120, s0: 5 * size, s1: 7 * size, a0: .48, tint: c });
+    }
     if (o.smoke) for (let i = 0; i < (o.blast ? 6 : 2); i++) {
       const a = dir + rand(-0.6, 0.6) + (o.blast && i > 2 ? Math.PI * rand(0.4, 0.6) * (i % 2 ? 1 : -1) : 0), sp = rand(12, 36) * size;
       this.smokePuff(x, y, size * 0.7, { vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.6, vz: rand(4, 10), life: rand(700, 1300), dark: false, a: 0.38 });
@@ -342,14 +344,21 @@ export class Fx {
   }
   /** Bullet/frag hit: sparks off armor, or a dust kick on a miss. */
   hitSparks(x: number, y: number, size: number, armor: boolean) {
-    if (armor) { this.part({ tex: this.T.flare, x, y, z: 2, life: 90, s0: 6 * size, s1: 7 * size, a0: 1, a1: 0, tint: 0xfff2c0, rot: Math.random() * TAU }); this.sparks(x, y, Math.round(4 + 4 * size), 80, { z: 3, up: 80, size: 1.3 * size, life: 380 }); }
-    else { this.dirt(x, y, 0.7 * size, 4); }
+    if (armor) {
+      if (!lowFlash) this.part({ tex: this.T.flare, x, y, z: 2, life: 90, s0: 6 * size, s1: 7 * size, a0: .58, a1: 0, tint: 0xffba6c, rot: Math.random() * TAU });
+      this.sparks(x, y, Math.round(4 + 4 * size), 80, { z: 3, up: 80, size: 1.3 * size, life: 380 });
+    } else { this.dirt(x, y, 0.7 * size, 4); }
   }
 
   // ---------- beams ----------
   beam(kind: Beam["kind"], x1: number, y1: number, x2: number, y2: number, color: number, width: number, life: number) {
     if (this.beams.length > 60) this.beams.shift();
-    this.beams.push({ kind, x1, y1, x2, y2, t0: performance.now(), life, color, width, seed: Math.random() * 1000, lastSpark: 0 });
+    this.beams.push({ kind, x1, y1, x2, y2, t0: performance.now(), life, color, width, seed: Math.random() * 1000 });
+    // Just one fading point of contact, even on a high refresh rate display.
+    if (!lowFlash) {
+      this.part({ tex: this.T.glow, x: x2, y: y2, life, s0: width * 4, s1: width * 5, a0: .48, tint: color });
+      if (kind !== "rail") this.sparks(x2, y2, 3, 50, { z: 2, up: 50, size: .9, color: kind === "laser" ? RAMP.red : RAMP.plasma, life: 260 });
+    }
     if (kind === "rail") { // the slug's wake: a corkscrew of thin vapor puffs that lingers along the line
       const len = Math.hypot(x2 - x1, y2 - y1), n = Math.min(40, Math.floor(len / 6)), nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
       for (let i = 0; i < n; i++) {
@@ -363,31 +372,28 @@ export class Fx {
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i], k = (now - b.t0) / b.life;
       if (k >= 1) { this.beams.splice(i, 1); continue; }
-      const fade = b.kind === "laser" ? (k < 0.8 ? 1 : (1 - k) / 0.2) : 1 - k;
-      const flick = b.kind === "laser" ? 0.75 + 0.25 * Math.sin(now / 18 + b.seed) : 1;
-      const W = b.width * flick;
+      const fade = beamEnvelope(k);
+      const W = b.width, core = beamCore(b.kind);
       let pts: number[];
-      if (b.kind === "tesla") { // jagged branching lightning, re-rolled every ~45ms
-        const seg = 9, bucket = Math.floor(now / 45) + b.seed, rr = noiseR(bucket);
+      if (b.kind === "tesla") {
+        // One branching path per strike. Bend it gently rather than replacing
+        // the entire bolt on a timer.
+        const seg = 9, rr = noiseR(b.seed);
+        const sway = lowFlash ? 1 : .86 + .14 * Math.sin(k * Math.PI);
         const dx = b.x2 - b.x1, dy = b.y2 - b.y1, len = Math.max(.001,Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len;
         pts = [b.x1, b.y1];
-        for (let s = 1; s < seg; s++) { const t = s / seg, j = (rr() - 0.5) * Math.min(18, len * 0.22) * Math.sin(t * Math.PI); pts.push(b.x1 + dx * t + nx * j, b.y1 + dy * t + ny * j); }
+        for (let s = 1; s < seg; s++) { const t = s / seg, j = (rr() - 0.5) * Math.min(18, len * 0.22) * sway * Math.sin(t * Math.PI); pts.push(b.x1 + dx * t + nx * j, b.y1 + dy * t + ny * j); }
         pts.push(b.x2, b.y2);
         for (let br = 0; br < 2; br++) { // forks
           const si = 2 + Math.floor(rr() * (seg - 4)), bx = pts[si * 2], by = pts[si * 2 + 1], ang = Math.atan2(dy, dx) + (rr() - 0.5) * 2.2, bl = rr() * 16 + 6;
           const ex = bx + Math.cos(ang) * bl, ey = by + Math.sin(ang) * bl * 0.6, mx = (bx + ex) / 2 + (rr() - 0.5) * 6, my = (by + ey) / 2 + (rr() - 0.5) * 6;
-          g.moveTo(bx, by).lineTo(mx, my).lineTo(ex, ey).stroke({ color: b.color, width: W * 1.6, alpha: 0.35 * fade }).moveTo(bx, by).lineTo(mx, my).lineTo(ex, ey).stroke({ color: 0xffffff, width: W * 0.6, alpha: 0.8 * fade });
+          g.moveTo(bx, by).lineTo(mx, my).lineTo(ex, ey).stroke({ color: b.color, width: W * 1.6, alpha: 0.35 * fade }).moveTo(bx, by).lineTo(mx, my).lineTo(ex, ey).stroke({ color: core, width: W * 0.6, alpha: .58 * fade });
         }
       } else pts = [b.x1, b.y1, b.x2, b.y2];
       const line = (w: number, c: number, a: number) => { g.moveTo(pts[0], pts[1]); for (let j = 2; j < pts.length; j += 2) g.lineTo(pts[j], pts[j + 1]); g.stroke({ color: c, width: w, alpha: a, cap: "round", join: "round" }); };
-      line(W * 6, b.color, 0.18 * fade); line(W * 2.8, b.color, 0.55 * fade); line(W * 1.15, 0xffffff, 1 * fade);
-      // continuous impact sparks + glow at the far end while the beam is on
-      if (now - b.lastSpark > 45 && k < 0.85) {
-        b.lastSpark = now;
-        this.part({ tex: this.T.glow, x: b.x2, y: b.y2, life: 90, s0: W * 4, s1: W * 5, a0: 0.8 * fade, a1: 0, tint: b.color });
-        if (b.kind !== "rail") this.sparks(b.x2, b.y2, 2, 50, { z: 2, up: 50, size: 0.9, color: b.kind === "laser" ? RAMP.red : RAMP.plasma, life: 260 });
-        this.part({ tex: this.T.glow, x: b.x1, y: b.y1, life: 80, s0: W * 3, s1: W * 3, a0: 0.7 * fade, a1: 0, tint: b.color });
-      }
+      if (!lowFlash) line(W * 4.6, b.color, .13 * fade);
+      line(W * 2.1, b.color, .44 * fade);
+      line(W * .88, core, .84 * fade);
     }
   }
 }

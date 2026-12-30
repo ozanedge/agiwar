@@ -1,3 +1,4 @@
+import {beamCore,beamEnvelope,lightLevel} from "./lighting";
 import {burst,round} from "./ordnance";
 import {weaponOf,WEAPONS,duration} from "./weapons";
 import type {StateMsg} from "../../../shared/types";
@@ -86,13 +87,16 @@ export function tacticalMap(stage: HTMLElement) {
       const scale=Math.max(.78,(p.scale??1));
       if(t>=0){
         if(w.boom)burst(ctx,bx,by,10*scale*w.boom,t,ax+by);
-        else round(ctx,bx-3,by+2,bx,by,1,0,.6,"shot",false);
+        else if(!w.beam)round(ctx,bx-3,by+2,bx,by,1,0,.6,"shot",false);
       }else if(w.beam){
-        ctx.save();ctx.globalCompositeOperation="lighter";ctx.globalAlpha=1-age/life;
+        const strength=beamEnvelope(age/life)*lightLevel(s.front?.weather.night??0);
+        ctx.save();ctx.globalAlpha=.34*strength;
         ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);
         ctx.strokeStyle="#"+w.tracer.toString(16).padStart(6,"0");
-        ctx.lineWidth=(w.beamW??1)*3;ctx.stroke();
-        ctx.strokeStyle="white";ctx.lineWidth=w.beamW??1;ctx.stroke();ctx.restore();
+        ctx.lineWidth=(w.beamW??1)*2.1;ctx.stroke();
+        ctx.globalAlpha=.84*strength;
+        ctx.strokeStyle="#"+beamCore(kind).toString(16).padStart(6,"0");
+        ctx.lineWidth=(w.beamW??1)*.88;ctx.stroke();ctx.restore();
       }else{
         const motor=kind==="rocket"||kind==="mlrs"||kind==="missile";
         round(ctx,ax,ay,bx,by,age/life,w.arc,Math.max(.62,w.width*.48)*scale,

@@ -77,7 +77,7 @@ test('river geography and road decoration are repeatable, and do not require the
 
 test('the two material atlases and controls ship with the production build',async()=>{
   const html=await readFile("apps/web/dist/index.html","utf8");
-  for(const id of ['cinema','restore-hud','credits','controls','left','right','dock'])
+  for(const id of ['cinema','low-flash','restore-hud','credits','controls','left','right','dock'])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const atlas of ['alpine','valley']){
     const file=await readFile("apps/web/dist/units/"+atlas+".webp");
@@ -109,4 +109,74 @@ test('the valley has open, drivable plains with continuous routes and distinct r
     for(let x=0;x<520;x++)
       assert.equal(at(x,RIVER).passable,BRIDGES.some(b=>Math.abs(b-x)<=12));
   }
+});
+
+test('beams rise and fade once with softer colors and lower nighttime intensity',async()=>{
+  const {beamEnvelope,beamCore,lightLevel}=await client("lighting");
+  const values=Array.from({length:101},(_,i)=>beamEnvelope(i/100));
+  assert.equal(values[0],0);
+  assert.equal(values.at(-1),0);
+  const peak=values.indexOf(1);
+  assert.ok(peak>0);
+  for(let i=1;i<values.length;i++){
+    assert.ok(i<=peak?values[i]>=values[i-1]:values[i]<=values[i-1]);
+  }
+  assert.ok(lightLevel(1)<lightLevel(0));
+  for(const kind of ['laser','rail','obelisk','tesla']){
+    const color=beamCore(kind);
+    const luma=.213*(color>>16)+.715*((color>>8)&255)+.072*(color&255);
+    assert.ok(luma>100&&luma<200);
+  }
+});
+
+test('low flash follows reduced motion until overridden and works without browser storage',async()=>{
+  const lighting=await client('lighting');
+  const system={matches:true,addEventListener(k,fn){this.change=fn;}};
+  const button={setAttribute(k,v){this[k]=v;}};
+  let saved=null;
+  globalThis.window={matchMedia:()=>system,localStorage:{getItem:()=>saved,setItem:(_,v)=>saved=v}};
+  try{
+    lighting.setupLighting(button);
+    assert.equal(button['aria-pressed'],'true');
+    const low=lighting.lightLevel(0);
+    system.matches=false;system.change();
+    assert.equal(button['aria-pressed'],'false');
+    assert.ok(low<lighting.lightLevel(0));
+    button.onclick();
+    assert.equal(saved,'true');
+    lighting.setupLighting(button);
+    assert.equal(button['aria-pressed'],'true');
+    Object.defineProperty(window,'localStorage',{get(){throw Error('disabled');}});
+    lighting.setupLighting(button);
+    assert.equal(button['aria-pressed'],'false');
+    button.onclick();
+    assert.ok(lighting.lowFlash);
+  }finally{delete globalThis.window;}
+});
+
+test('tactical beams use colored strokes with no additive stacking or white impact',async()=>{
+  const {tacticalMap}=await client('tactical');
+  const strokes=[];
+  const ctx=new Proxy({
+    globalCompositeOperation:'source-over',
+    stroke(){if(this.strokeStyle!=='#17313a')strokes.push([this.globalCompositeOperation,this.strokeStyle,this.globalAlpha]);},
+    drawImage(){assert.fail('laser played an extra impact');}
+  },{get:(obj,key)=>obj[key]??(()=>{})});
+  globalThis.document={createElement:()=>({style:{},getContext:()=>ctx})};
+  try{
+    const map=tacticalMap({clientWidth:640,clientHeight:480,prepend(){}});
+    const shots=Array.from({length:10},()=>({kind:'nod_tesla',ax:40,ay:35,bx:85,by:40}));
+    const s={tick:4,you:0,gridW:520,gridH:800,seed:135,bases:[],outposts:[],units:[],shots,front:{weather:{night:1}}};
+    map.draw(0,s,0,0,1);strokes.length=0;
+    map.draw(85,s,0,0,1);
+    assert.equal(strokes.length,20);
+    for(const [blend,ink,alpha] of strokes){
+      assert.equal(blend,'source-over');
+      assert.ok(/^#[0-9a-f]{6}$/.test(ink)&&ink!=='#ffffff');
+      assert.ok(alpha>0&&alpha<.65);
+    }
+    strokes.length=0;
+    map.draw(290,s,0,0,1);
+    assert.equal(strokes.length,0);
+  }finally{delete globalThis.document;}
 });

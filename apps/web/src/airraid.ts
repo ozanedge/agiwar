@@ -1,3 +1,4 @@
+import {lowFlash} from "./lighting";
 import {hq,LANES,ROWS,type Flight,type Point} from "../../../shared/front";
 import {burst,ordnance,round} from "./ordnance";
 
@@ -64,7 +65,7 @@ function line(c:Ctx,x:number,y:number,ex:number,ey:number,ink:string,width:numbe
 }
 function light(c:Ctx,x:number,y:number,r:number,ink:string){
   const g=c.createRadialGradient(x,y,0,x,y,r);
-  g.addColorStop(0,"#ffffff");g.addColorStop(.17,ink);
+  g.addColorStop(0,ink);g.addColorStop(.17,ink);
   g.addColorStop(.44,ink+"69");g.addColorStop(1,ink+"00");
   c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r);
 }
@@ -73,7 +74,7 @@ function designate(c:Ctx,x:number,y:number,remaining:number,ink:string){
   const radius=39+26*ease(remaining/7);
   c.save();c.translate(x,y);c.scale(1,.52);
   c.lineWidth=2.5;c.strokeStyle=ink;
-  c.globalAlpha=.63+.28*Math.cos(remaining*7);
+  c.globalAlpha=lowFlash ? .58 : .62+.09*Math.cos(remaining*3);
   for(let i=0;i<4;i++){
     const a=remaining*.44;
     c.beginPath();c.arc(0,0,radius,a,a+.84);c.stroke();
@@ -97,10 +98,8 @@ function payload(c:Ctx,ax:number,ay:number,bx:number,by:number,seconds:number,du
     const y=y0+(by-y0-altitude)*k+altitude*k*k+i*7*k*k;
     const a=Math.atan2(by-y0-altitude+2*altitude*k+14*i*k,bx-x0+60*i*k);
     c.save();c.translate(x,y);c.rotate(a);
-    c.globalCompositeOperation="lighter";
     c.drawImage(art.motor,-34,-6,35,12);
     light(c,-5,0,6,"#ff8b32");
-    c.globalCompositeOperation="source-over";
     c.fillStyle="#aebccd";
     c.beginPath();c.moveTo(-4,0);c.lineTo(-8,-4);c.lineTo(-7,4);c.closePath();c.fill();
     const metal=c.createLinearGradient(0,-2,0,2);
@@ -121,7 +120,7 @@ function airframe(c:Ctx,f:Flight,age:number,x:number,y:number,ground:number,ink:
   const cruise=Math.hypot(f.x-f.origin.x,f.y-f.origin.y)*10/(f.end-f.start);
   const speed=cruise*Math.hypot(6.364*cos,3.182*sin);
   const length=Math.min(285,Math.min(1.6,age)*speed);
-  const pulse=1+.08*Math.cos(38*age);
+  const pulse=lowFlash ? 1 : 1+.04*Math.cos(7*age);
   c.save();c.translate(x,y);
   if(shadow){
     c.save();c.globalAlpha*=.42;
@@ -156,19 +155,19 @@ function airframe(c:Ctx,f:Flight,age:number,x:number,y:number,ground:number,ink:
     for(let j=0;j<2;j++){
       const [ex,ey]=offset(-9.64+j*1.22,side*(3.23+j*2.14),1);
       c.save();c.translate(ex,ey);c.rotate(angle);
-      c.globalCompositeOperation="lighter";
+      c.globalAlpha*=lowFlash ? .47 : .78;
       c.drawImage(art.ion,-55*pulse,-7,65*pulse,14);
       c.drawImage(art.ion,-26*pulse,-10,31*pulse,20);
       c.restore();
     }
   }
   if(sheet)c.drawImage(sheet,u,v,cell,cell,-size/2,-size/2,size,size);
-  // Navigation strobes follow the mesh. Friendly and hostile lights are
+  // Navigation lights follow the mesh. Friendly and hostile lights are
   // readable at night without outlining the aircraft.
-  c.globalCompositeOperation="lighter";
+  c.globalAlpha*=lowFlash ? .45 : .75;
   for(const side of [-1,1]){
     const [tx,ty]=offset(-9.5,20.5*side,.62);
-    light(c,tx,ty,5+5*Math.pow(Math.max(0,Math.cos(age*6)),15),ink);
+    light(c,tx,ty,lowFlash ? 5 : 6+1.6*Math.cos(age*4),ink);
     const [ex,ey]=offset(-9.4,side*3.23,1);
     if(sin<.6)light(c,ex,ey,10*pulse,"#4ea5ff");
   }
@@ -187,7 +186,7 @@ function countermeasures(c:Ctx,x:number,y:number,angle:number,sec:number){
       const px=-110*age-26,py=reach*(1-Math.exp(-age*2.3));
       c.strokeStyle="#dbd3c960";c.lineWidth=1.8;
       c.beginPath();c.moveTo(-26,0);c.quadraticCurveTo(px*.57,py,px,py);c.stroke();
-      c.save();c.translate(px,py);c.globalCompositeOperation="lighter";
+      c.save();c.translate(px,py);c.globalAlpha*=lowFlash ? .38 : .76;
       c.rotate(Math.atan2(reach*2.3*Math.exp(-age*2.3),-110));
       c.drawImage(art.motor,-24,-4,28,8);
       light(c,0,0,10,"#ffab4a");c.restore();
@@ -203,7 +202,7 @@ function detonation(c:Ctx,x:number,y:number,t:number,seed:number,air:boolean){
     // Expanding pressure front and a broken ring of dust around the site.
     const reach=134*(1-Math.exp(-t*4.9));
     c.save();c.scale(1,.5);
-    c.globalAlpha=.65*(1-clamp(t/.88))**2;
+    c.globalAlpha=(lowFlash ? .23 : .48)*ease(t/.09)*(1-clamp(t/.88))**2;
     c.beginPath();c.arc(0,0,reach,0,tau);
     c.lineWidth=1.8+t*4;c.strokeStyle="#ffe9c5";c.stroke();
     for(let i=0;i<34&&t<1.6;i++){
@@ -234,7 +233,7 @@ function detonation(c:Ctx,x:number,y:number,t:number,seed:number,air:boolean){
         c.drawImage(art.cloud[(j+i)%3],vx*s-6,vy*s+197*s*s-6,12,12);
       }
       c.globalAlpha=1-k;c.translate(dx,dy);c.rotate(Math.atan2(vy+394*t,vx));
-      c.globalCompositeOperation="lighter";c.drawImage(art.motor,-23,-5,28,10);c.restore();
+      c.globalAlpha*=lowFlash ? .47 : .78;c.drawImage(art.motor,-23,-5,28,10);c.restore();
     }
   }
   burst(c,0,0,air?29:36,t,seed,air);
@@ -246,8 +245,8 @@ function detonation(c:Ctx,x:number,y:number,t:number,seed:number,air:boolean){
     burst(c,30,7,26,t-.15,seed+8);
     burst(c,0,-19,31,t-.26,seed+3,true);
   }
-  if(t<.35){
-    c.globalCompositeOperation="lighter";c.globalAlpha=(1-t/.35)**2;
+  if(!lowFlash&&t<.35){
+    c.globalAlpha=.34*ease(t/.09)*(1-t/.35)**2;
     c.drawImage(art.glow,-145,-81,290,162);
     c.drawImage(art.glow,-193,-7,386,14);
   }

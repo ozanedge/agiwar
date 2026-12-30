@@ -71,6 +71,7 @@ export function commandDock(renderBudget:()=>void) {
     }
     if(blocked()||e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement)return;
     const key=e.key.toLowerCase();
+    if(key==="f"){e.preventDefault();el("low-flash").click();return;}
     if(key==="i"){cinema(!body.classList.contains("cinema"));return;}
     if(body.classList.contains("in-replay")||body.classList.contains("cinema"))return;
     if(key==="m")panel();

@@ -15,6 +15,7 @@ import { UNIT_STATS, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENT
 import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
 import { ARTIFACTS, ULTIMATES, ultimateFor } from "../../../shared/ultimates.js";
+import { beamEnvelope, lightLevel, lowFlash, setupLighting } from "./lighting";
 import { Fx, RAMP } from "./fx";
 
 const solo = new URLSearchParams(location.search).has("solo");
@@ -88,7 +89,7 @@ entityLayer.sortableChildren = true;
 const fxLayer = new Graphics(); // debris shards + contrails (vector), drawn above units
 const fx = new Fx();              // sprite particle engine: fire, smoke, sparks, tracers, beams, scorch (fx.ts)
 const tread=treadTexture(),damage=structuralDamage(fx);
-const ufxG = new Graphics(); ufxG.blendMode = "add"; // ultimate-strike FX, additive so it reads as light
+const ufxG = new Graphics(); // Source-over keeps stacked ultimates from washing out the map.
 const terrainBright = new Sprite(); // full-bright baked terrain, drawn DIRECTLY (no mask)
 // Soft fog WITHOUT masking the (map-sized) terrain. Masking a huge sprite renders it through a
 // filter into an intermediate texture whose size = the sprite's on-screen bounds; past ~1.4× zoom
@@ -505,7 +506,7 @@ function drawHeli(cx: number, cy: number, col: number, a: number, tick: number) 
 // the big PURPLE signature burst (k 0..1) — plays when the strike actually lands
 function magicBurst(x: number, y: number, k: number, phase: number) {
   if (k <= 0) return;
-  const cf0 = Math.max(0, 1 - k * 3);
+  const cf0 = Math.max(0, 1 - k * 3) * Math.min(1, k * 15);
   ufxG.circle(x, y, 18 + k * 64).fill({ color: 0x7a1fd0, alpha: 0.2 * (1 - k) });
   ufxG.circle(x, y, 8 + k * 70).stroke({ color: 0x9b30ff, width: 6 * (1 - k), alpha: 0.95 * (1 - k) });
   ufxG.circle(x, y, 4 + k * 44).stroke({ color: 0xc98bff, width: 3.5 * (1 - k), alpha: 0.9 * (1 - k) });
@@ -543,12 +544,12 @@ function drawUfx(s: StateMsg, now: number) {
       const gy2 = y - 54;
       const fade = Math.min(1, Math.min(k, 1 - k) * 7);
       drawHeli(gx2, gy2, C, 0.95 * fade, s.tick);
-      if (k >= 0.3 && k <= 0.68) for (let r = 0; r < 2; r++) { const tx = x + (Math.random() - 0.5) * 22; ufxG.moveTo(gx2, gy2 + 4).lineTo(tx, y).stroke({ color: 0xe6c8ff, width: 1.6, alpha: 0.85 }); } // rains fire
+      if (k >= 0.3 && k <= 0.68) for (let r = 0; r < 2; r++) { const tx = x + (r ? 6 : -6) + 4 * Math.sin(phase + 15*k); ufxG.moveTo(gx2, gy2 + 4).lineTo(tx, y).stroke({ color: 0xe6c8ff, width: 1.6, alpha: 0.85 }); } // rains fire
     } else if (st.mode === "fall") {
       const t = Math.min(1, k / 0.6), mx = x + 240 - t * 240, my = y - 560 + t * 560; // meteor drops from upper-right
       if (k < 0.6) { ufxG.moveTo(mx + 30, my - 46).lineTo(mx, my).stroke({ color: 0xb26bff, width: 4, alpha: 0.9 }); ufxG.circle(mx, my, 4).fill({ color: 0xe6c8ff, alpha: 0.95 }); }
     } else if (st.mode === "beam") {
-      if (k < 0.35) ufxG.moveTo(x, y - 700).lineTo(x, y).stroke({ color: C, width: 7 * (1 - k * 2.6), alpha: 0.9 }); // orbital column
+      if (k < 0.35) ufxG.moveTo(x, y - 700).lineTo(x, y).stroke({ color: C, width: 4.5 * (1 - k * 1.8), alpha: .72 * beamEnvelope(k / .35) }); // orbital column
     } else if (st.mode === "bolts") {
       for (let b = 0; b < 6; b++) { const ang = (b / 6) * TAU + k * 3, r = 8 + k * 30; let px = x, py = y; for (let seg = 1; seg <= 3; seg++) { const rr = (r * seg) / 3, jx = x + Math.cos(ang) * rr + (seg % 2 ? 6 : -6), jy = y + Math.sin(ang) * rr * 0.6; ufxG.moveTo(px, py).lineTo(jx, jy).stroke({ color: C, width: 1.6 * (1 - k), alpha: 0.85 * (1 - k) }); px = jx; py = jy; } }
     } else if (st.mode === "implode") {
@@ -575,7 +576,7 @@ function drawUfx(s: StateMsg, now: number) {
       f.lastFx = now;
       if (st.mode === "fall" && k < 0.6) { const t = Math.min(1, k / 0.6), mx = x + 240 - t * 240, my = y - 560 + t * 560; fx.flame(mx, my, 1.6); fx.smokePuff(mx, my, 0.9, { vz: 0, life: 1400, a: 0.4 }); }
       if (st.mode === "gunship" && k >= 0.3 && k <= 0.68) fx.hitSparks(x + (Math.random() - 0.5) * 24, y + (Math.random() - 0.5) * 10, 1.4, Math.random() < 0.5);
-      if (st.mode === "beam" && k < 0.35) { fx.flame(x + (Math.random() - 0.5) * 10, y, 1.4); fx.part({ tex: fx.T.glow, x, y, life: 120, s0: 22, s1: 30, a0: 0.6, a1: 0, tint: C, squash: 0.5 }); }
+      if (!lowFlash && st.mode === "beam" && k < 0.35) { fx.flame(x + (Math.random() - 0.5) * 10, y, 1.4); fx.part({ tex: fx.T.glow, x, y, life: 120, s0: 22, s1: 30, a0: 0.6, a1: 0, tint: C, squash: 0.5 }); }
     }
   }
 }
@@ -761,7 +762,7 @@ function impact(p: Proj, x: number, y: number) {
   if (w.boom > 0) {
     if(!air&&w.boom>.6){
       riverFlash(fx,x,y,p.bx,p.by,w.boom*p.sc);
-      fx.light(x,y,64*w.boom*p.sc,0xff993c,315,.34+.34*(latestState?.front.weather.night??0));
+      fx.light(x,y,64*w.boom*p.sc,0xff993c,315,.32);
     }
     if (p.hit) fx.explosion(x, y + (air ? p.air : 0), w.boom * p.sc, { air, z: air ? p.air : 0, ramp: p.wc === "rail" ? RAMP.plasma : p.wc === "obelisk" ? RAMP.red : undefined });
     else fx.explosion(x, y, w.boom * 0.7 * p.sc, { smoke: 0.7, sparks: 0.5 });
@@ -777,8 +778,8 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
   if (!p.fired) { // muzzle flash (+ the beam itself for instant energy weapons)
     p.fired = true;
     const dir = Math.atan2(ey - sy, ex - sx);
-    if(w.flash>.64){
-      fx.light(sx,sy+8,45*w.flash*p.sc,0xffae55,140,.28+.37*s.front.weather.night);
+    if(!w.beam&&w.flash>.64){
+      fx.light(sx,sy+8,45*w.flash*p.sc,0xffae55,160,.29);
       riverFlash(fx,sx,sy,p.ax,p.ay,w.flash*.72);
     }
     fx.muzzle(sx, sy, dir, w.flash * p.sc, { smoke: w.smoke, blast: w.blast, color: w.beam ? w.tracer : undefined });
@@ -865,7 +866,7 @@ function drawRocketHead(p:Proj,x:number,y:number,ang:number,now:number) {
     p.head=fx.take(ion?fx.T.ion:fx.T.motor);p.head.anchor.set(.84,.5);
     p.glowS=fx.take(fx.T.glow,ion?0x54caff:0xff7820);
   }
-  const pulse=.95+.11*Math.sin(now/21+p.seed);
+  const pulse=lowFlash ? 1 : .97+.035*Math.sin(now/120+p.seed);
   p.head.position.set(x,y);p.head.rotation=ang;
   p.head.scale.set(27*p.sc*pulse/192,17*p.sc/48);
   p.glowS!.position.set(x,y);p.glowS!.scale.set(13*p.sc*pulse/32);p.glowS!.alpha=.68;
@@ -993,6 +994,10 @@ app.ticker.add(() => {
   if (!latestState) return;
   const s = latestState, now = performance.now();
   decks.advance(app.ticker.deltaMS);
+  const strength = lightLevel(s.front.weather.night);
+  fx.glow.alpha = strength;
+  fx.fire.alpha = strength;
+  ufxG.alpha = strength * .82;
   nightShade.alpha=s.front.weather.night*.34;
   if(nightShade.alpha>0){
     nightShade.position.set(-world.x/cam.scale,-world.y/cam.scale);
@@ -2832,6 +2837,7 @@ const ops=operations(stage,sendCmd,
       render(s);spawnShots(s);spawnUfx(s);
     }catch(error){graphicsFailure(error,2);}
   });
+setupLighting(document.getElementById("low-flash") as HTMLButtonElement);
 const dock=commandDock(renderSankey);
 // Keep the same point under the center of the map when entering/leaving
 // immersive view, switching layouts or scrubbing a fullscreen replay.

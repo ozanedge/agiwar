@@ -1,3 +1,4 @@
+import {lowFlash} from "./lighting";
 import {atmosphere} from "./atmosphere";
 import {burst,round} from "./ordnance";
 import {drawRaid,preloadBomber,altitude} from "./airraid";
@@ -132,7 +133,7 @@ export function warFX(stage:HTMLElement){
       const k=Math.min(1,(tick-f.start)/(f.end-f.start));
       const [ax,ay]=project(f.origin),[bx,by]=project(f);
       round(c,ax,ay,bx,by,k,90*z,Math.max(.84,1.45*z),"shot");
-      if(k<.09)bloom(ax,ay,32*z,"#ffbe68ba");
+      if(!lowFlash&&k<.09)bloom(ax,ay,27*z,"#ffb35961");
     }
     c.restore();
   }

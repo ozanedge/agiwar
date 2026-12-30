@@ -1,3 +1,4 @@
+import {lowFlash} from "./lighting";
 import {BRIDGES,RIVER,type Point} from "../../../shared/front";
 import type {StateMsg} from "../../../shared/types";
 type Project=(p:Point)=>[number,number];
@@ -65,7 +66,7 @@ export function atmosphere(c:CanvasRenderingContext2D,s:StateMsg,t:number,z:numb
           c.fillStyle="#414a4f"; c.fillRect(-21,-14,42,28);
           c.fillStyle="#dfb16b";c.fillRect(-19,0,38,.85);c.restore();
         }
-        if(elapsed<.68){c.globalAlpha=1-elapsed/.68;bloom(0,0,98,"#ff992aff");}
+        if(!lowFlash&&elapsed<.68){c.globalAlpha=.45*Math.min(1,elapsed/.08)*(1-elapsed/.68);bloom(0,0,82,"#ff992aff");}
         for(let k=0;k<120;k++){
           const q=elapsed-.28-(k%17)*.04;
           if(q<0||q>1.4)continue;
