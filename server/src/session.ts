@@ -1,12 +1,12 @@
-import { createRoom, handle, startMatch, tickRoom } from "./index";
+import { type Snapshot, createRoom, handle, startMatch, tickRoom } from "./index";
 import { gameClock } from "./time";
 import type { ClientMsg, ServerMsg } from "../../shared/types";
 
 export type Order = {id:number, player:number, elapsed:number, payload:string};
-export function session(seed:number, started:number, player:number, solo:boolean, output:(msg:ServerMsg)=>void) {
+export function session(seed:number, started:number, player:number, solo:boolean, output:(msg:ServerMsg)=>void, saved?:Snapshot) {
   gameClock.now=started;
   const players=Array.from({length:solo?1:2},(_,i)=>i===player ? output : (_msg:ServerMsg)=>{});
-  const room=createRoom(players,solo,seed);
+  const room=createRoom(players,solo,seed,solo?saved:undefined);
   let step=0;
   const queue:Order[]=[];
   return {

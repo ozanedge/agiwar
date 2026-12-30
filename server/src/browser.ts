@@ -1,3 +1,4 @@
+import { checkpoint, type Snapshot } from "./index";
 import { session } from "./session";
 import type { ClientMsg, ServerMsg } from "../../shared/types";
 
@@ -5,7 +6,7 @@ const send=(msg:ServerMsg)=>postMessage(msg);
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 const pending:ClientMsg[]=[];
 let seat="", engine:ReturnType<typeof session>|undefined, ended=false, solo=false, watermark=0, advancing=false;
-let clock=0, last=0;
+let clock=0, last=0, savedTick=-50;
 async function request(path:string, data:object) {
   const res=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},
     body: JSON.stringify({seat,...data}),signal:AbortSignal.timeout(8000)});
@@ -30,6 +31,10 @@ function run() {
       last=now;
       await engine.advance(clock);
       if(engine.room.over) ended=true;
+      else if(solo && engine.room.started && engine.room.game.tick-savedTick>=50) {
+        savedTick=engine.room.game.tick;
+        postMessage({type:"checkpoint", value:JSON.stringify(checkpoint(engine.room))});
+      }
     } finally { advancing=false; }
   },50);
 }
@@ -75,7 +80,16 @@ self.onmessage=({data}:MessageEvent)=>{
     seat=data.seat;
     solo=data.solo;
     if(solo){
-      engine=session(crypto.getRandomValues(new Uint32Array(1))[0]||1,Date.now(),0,true,send);
+      if (data.saved) {
+        try {
+          const saved:Snapshot=JSON.parse(data.saved);
+          if (saved.version===1 && Number.isInteger(saved.seed) && saved.game?.players?.length===2 &&
+              Array.isArray(saved.game.units) && Number.isInteger(saved.game.tick)) {
+            engine=session(saved.seed,Date.now(),0,true,send,saved);
+          }
+        } catch { /* Incompatible or incomplete tab storage. Start normally. */ }
+      }
+      engine ??= session(crypto.getRandomValues(new Uint32Array(1))[0]||1,Date.now(),0,true,send);
       run();
     } else void online();
   } else if(engine && !ended) {

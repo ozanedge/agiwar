@@ -96,13 +96,15 @@ async function decide(summaryText: string, doctrine: string, armyDoctrine: strin
 }
 
 export interface AdvisorRunner {
+  checkpoint(): {lastSig:string|null, lastCallMs:number};
   maybe(g: GameState, notify: (text: string) => void, onChange: () => void): void;
   resetGate(): void;
 }
 
-export function createAdvisor(player: number): AdvisorRunner {
-  let lastSig: string | null = null, lastCallMs = 0, inFlight = false;
+export function createAdvisor(player: number, saved?:ReturnType<AdvisorRunner["checkpoint"]>): AdvisorRunner {
+  let lastSig = saved?.lastSig ?? null, lastCallMs = saved?.lastCallMs ?? 0, inFlight = false;
   return {
+    checkpoint: () => ({lastSig, lastCallMs}),
     resetGate() { lastSig = null; if (process.env.ADVISOR !== "on") lastCallMs = 0; },
     maybe(g, notify, onChange) {
       if (!ENABLED || inFlight) return;

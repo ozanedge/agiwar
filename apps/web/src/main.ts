@@ -1,3 +1,5 @@
+import { startFrames } from "./frames";
+import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Assets, Container, Graphics, Rectangle, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
@@ -34,8 +36,36 @@ let pinned: UnitState | null = null; // click-to-inspect: persists until you cli
 let unitTapped = false; // set when a unit was just clicked, so the map click-handler doesn't unpin
 
 const app = new Application();
-await app.init({ background: 0x02060a, resizeTo: stage, antialias: true, resolution: window.devicePixelRatio || 1, autoDensity: true });
+await app.init({ autoStart: false, background: 0x02060a, resizeTo: stage, antialias: true, resolution: Math.min(1.5, window.devicePixelRatio || 1), autoDensity: true });
 stage.appendChild(app.canvas);
+const tactical=tacticalMap(stage);
+const viewButton=document.getElementById("view-mode") as HTMLButtonElement;
+viewButton.disabled=true;
+let contextLost=false;
+let rebuildTerrain=false;
+let redraw=false;
+let lastFogFrame=-Infinity;
+function switchMap(simple:boolean) {
+  tactical.canvas.hidden=!simple;
+  app.canvas.style.opacity=simple?"0":"1";
+  viewButton.textContent=simple?"Battle view":"Tactical view";
+  viewButton.title=simple?"Return to the animated battlefield":"Switch to a lightweight live map without leaving the match";
+  if (!simple) redraw=true;
+}
+viewButton.onclick=()=>switchMap(tactical.canvas.hidden);
+app.canvas.addEventListener("webglcontextlost", event=>{
+  event.preventDefault();
+  contextLost=true;
+  switchMap(true);
+  viewButton.disabled=true;
+  showNotice("Graphics interrupted. Tactical view is live.", "info");
+});
+app.canvas.addEventListener("webglcontextrestored", ()=>{
+  contextLost=false;
+  viewButton.disabled=false;
+  rebuildTerrain=true;
+  switchMap(false);
+});
 
 // ---- isometric world ----
 const TILE_W = 36 / GRID_SCALE, TILE_H = 18 / GRID_SCALE; // fine 2:1 diamond (16× cell density, same physical map)
@@ -58,8 +88,8 @@ const terrainBright = new Sprite(); // full-bright baked terrain, drawn DIRECTLY
 // 0 = currently visible). The overlay is composited in a FIXED, map-sized RenderTexture (fogRT,
 // zoom-INDEPENDENT) by ERASE-blending the soft vision/explored blobs out of a tinted fill — so
 // nothing huge ever passes through a mask/filter. Soft radial blobs → the elegant fade; visRT is
-// re-composited every frame from the units' EASED positions → it glides.
-const FOG_RES = 3; // fog overlay rendered at 1/FOG_RES resolution (smooth blobs don't need full res)
+// re-composited at up to 30 Hz from the units' eased positions.
+const FOG_RES = 4; // fog overlay rendered at 1/FOG_RES resolution (smooth blobs don't need full res)
 const SOFT_PX = 128;
 const softTex = (() => {
   const c = document.createElement("canvas"); c.width = c.height = SOFT_PX;
@@ -217,7 +247,7 @@ function unitSight(u: StateMsg["units"][number], s: StateMsg): number {
   return Math.min(VISION_CAP, (UNIT_STATS[u.unit].range + highGroundBonus(heightAt(u.x, u.y, s.seed, s.gridW, s.gridH))) * VISION_MULT) * modsFor(s.armyDoctrine).visionMult;
 }
 
-// Current-vision blobs — rebuilt EVERY FRAME from the units' EASED (glide) positions + eased radii
+// Current-vision blobs — rebuilt at up to 30 Hz from the units' eased positions + radii
 // (pooled radial-gradient blobs) into visRT, then the fog overlay (fogRT) is re-composited, so the
 // soft shroud GLIDES smoothly with the units instead of snapping at the 5Hz server rate.
 function rebuildVisionMask() {
@@ -296,24 +326,48 @@ function disconnected(reason:string) {
   el.className="show";
   document.getElementById("rejoin")!.onclick=()=>location.assign("/");
 }
+const saveKey="agiwar-solo-v1";
+function writeSave(value:string|null) {
+  try {
+    if (value) sessionStorage.setItem(saveKey,value);
+    else sessionStorage.removeItem(saveKey);
+  } catch { /* Storage can be disabled in private windows. */ }
+}
 function connect() {
   engine=new Worker("/battle.js");
   if(!solo) showMatchmaking();
   engine.onerror=()=>disconnected("The game could not start. Please reload.");
   engine.onmessage = (ev) => {
+    if(ev.data.type==="checkpoint") return writeSave(ev.data.value);
     if(ev.data.type==="expired") return location.replace("/");
     if(ev.data.type==="lost") return disconnected(ev.data.reason);
     const msg: ServerMsg = ev.data;
     if (msg.type === "state" || msg.type === "camps") hideMatchmaking(); // a room exists → matched
-    if (msg.type === "state") { if (awaitingStart) { awaitingStart = false; document.getElementById("standby")?.remove(); } latestState = msg; render(msg); spawnShots(msg); spawnUfx(msg); updateSandstorm(msg); updateInventory(msg); }
+    if (msg.type === "state") {
+      if (awaitingStart) { awaitingStart = false; document.getElementById("standby")?.remove(); }
+      if (!latestState) centerOnBase(msg);
+      latestState = msg;
+      if (viewButton.disabled && !contextLost) viewButton.disabled=false;
+      // Leave the HUD and live controls independent of the graphics device.
+      updateHud(msg); updateSandstorm(msg); updateInventory(msg);
+      if (tactical.canvas.hidden) {
+        try { render(msg); spawnShots(msg); spawnUfx(msg); }
+        catch(error) { graphicsFailure(error,2); }
+      }
+    }
     else if (msg.type === "camps") { latestCamps = msg.camps; latestTurretBudget = msg.turretBudget; latestField = msg.fieldGeneral; latestAdvisor = msg.advisor; latestActiveOrder = msg.activeOrder ?? null; syncCommanders(); }
     else if (msg.type === "notice") { showNotice(msg.text, msg.level); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
-    else if (msg.type === "gameover") { showEndscreen(msg.won); }
+    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won); }
     else if (msg.type === "doctrineOffer") { showDoctrinePicker(msg.current, msg.faction); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
-  engine.postMessage({type:"init",solo,seat});
+  const navigation=performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming|undefined;
+  let saved:string|null=null;
+  if (solo && navigation?.type==="reload") {
+    try { saved=sessionStorage.getItem(saveKey); } catch { /* storage unavailable */ }
+  } else writeSave(null);
+  engine.postMessage({type:"init",solo,seat,saved});
   window.addEventListener("pagehide",()=>{
     engine.terminate();
     if(!solo) navigator.sendBeacon("/leave",JSON.stringify({seat}));
@@ -346,7 +400,8 @@ function updateSandstorm(s: StateMsg) {
   sandstormEl.style.opacity = String(0.3 + 0.55 * st.progress); // veil thickens as the storm peaks
   (sandstormEl.firstChild as HTMLDivElement).innerHTML =
     `<div style="font-size:32px">⛈ SANDSTORM</div>` +
-    `<div style="font-size:13px;font-weight:500;opacity:.9;letter-spacing:.12em">the field is being scoured — all units perish · ${st.secsLeft}s</div>`;
+    `<div style="font-size:13px;font-weight:500;opacity:.9;letter-spacing:.08em">Both armies are being swept away. Bases survive.</div>` +
+    `<div style="font-size:15px;margin-top:5px">Production resumes in ${st.secsLeft}s</div>`;
 }
 
 // ---- ARTIFACT INVENTORY + FORGE (right panel) ----
@@ -770,7 +825,13 @@ function spawnShots(s: StateMsg) {
   const now = performance.now();
   const byId = new Map(s.units.map((u) => [u.id, u]));
   for (const sh of s.shots ?? []) {
-    if (projectiles.length > 520) break;
+    if (projectiles.length > 320) break;
+    // Skip effects only when the entire flight is outside the view.
+    const x1=world.x+isoX(sh.ax,sh.ay)*cam.scale, x2=world.x+isoX(sh.bx,sh.by)*cam.scale;
+    const y1=world.y+isoY(sh.ax,sh.ay)*cam.scale, y2=world.y+isoY(sh.bx,sh.by)*cam.scale;
+    const pad=220*cam.scale;
+    if (Math.max(x1,x2)<-pad || Math.min(x1,x2)>app.screen.width+pad ||
+        Math.max(y1,y2)<-pad || Math.min(y1,y2)>app.screen.height+pad) continue;
     const wc = weaponOf(sh.kind), w = WEAPONS[wc];
     const cells = Math.max(Math.abs(sh.ax - sh.bx), Math.abs(sh.ay - sh.by));
     const fam = famOf(sh.kind);
@@ -893,7 +954,7 @@ interface TrailPt { x: number; y: number; t0: number; }
 const windTrails = new Map<string, { w: number; pts: TrailPt[] }>(); // fast-jet skinny-line contrails, keyed by `${unitId}:${sign}`
 const WIND_MS = 5000;      // full dissipation time
 const WIND_EMIT_MS = 38;   // spacing between emitted puffs (per wingtip)
-const WIND_MAX = 1000;     // hard cap (drop oldest) to bound per-frame draw cost
+const WIND_MAX = 320;     // hard cap (drop oldest) to bound per-frame draw cost
 let lastWindEmit = 0;
 
 // world-space position of a wraith's outer wingtip (sign = +1 / −1), replicating the drawBody top-cap
@@ -928,6 +989,7 @@ function emitWind(now: number) {
   if (now - lastWindEmit < WIND_EMIT_MS) return;
   lastWindEmit = now;
   for (const e of unitViews.values()) {
+    if (!e.holder.visible) continue;
     const type = e.u.unit;
     if (type === "nod_dronewing") { // Heavy Gunship: two foam wakes trailing off the outside wing tips
       const h = Math.atan2(e.u.dy, e.u.dx) + Math.PI / 4;
@@ -1033,7 +1095,7 @@ app.ticker.add(() => {
   const now = performance.now();
   for (let i = dyingUnits.length - 1; i >= 0; i--) {
     const d = dyingUnits[i], k = (now - d.t0) / DEATH_FALL_MS;
-    if (k >= 1) { d.holder.destroy({ children: true }); dyingUnits.splice(i, 1); continue; }
+    if (k >= 1) { d.holder.destroy({ children: true, context: true, style: true }); dyingUnits.splice(i, 1); continue; }
     const e = 1 - (1 - k) * (1 - k); // ease-out
     d.holder.rotation = e * 1.35; // tip over
     d.holder.alpha = 1 - e; // fade
@@ -1060,7 +1122,7 @@ function leaveWreck(v: UnitView) {
   if (v.legsG && Math.random() < 0.75) v.legsG.tint = CHAR;
   v.holder.eventMode = "none"; // dead: no hover/click
   { const S = DEATH_BLAST_SCALE[famOf(v.u.unit)] ?? 1.4; fx.burn(v.holder.x, v.holder.y - 3, 0.5 + S * 0.22, 7000 + S * 1500); } // the husk keeps burning
-  if (wrecks.length > 40) { wrecks[0].holder.destroy({ children: true }); wrecks.shift(); } // cap
+  if (wrecks.length > 40) { wrecks[0].holder.destroy({ children: true, context: true, style: true }); wrecks.shift(); } // cap
   wrecks.push({ holder: v.holder, t0: performance.now() });
 }
 app.ticker.add(() => {
@@ -1068,7 +1130,7 @@ app.ticker.add(() => {
   const now = performance.now();
   for (let i = wrecks.length - 1; i >= 0; i--) {
     const w = wrecks[i], k = (now - w.t0) / WRECK_MS;
-    if (k >= 1) { w.holder.destroy({ children: true }); wrecks.splice(i, 1); continue; }
+    if (k >= 1) { w.holder.destroy({ children: true, context: true, style: true }); wrecks.splice(i, 1); continue; }
     w.holder.alpha = Math.min(1, 2 * (1 - k)); // hold fully, then fade over the back half of the 10s
   }
 });
@@ -1102,7 +1164,7 @@ function showEndscreen(won: boolean) {
   (document.getElementById("end-solo") as HTMLButtonElement).onclick = () => restart(true);
   (document.getElementById("end-online") as HTMLButtonElement).onclick = () => restart(false);
 }
-function restart(againstBot:boolean) { location.assign(againstBot?"/play?solo":"/play"); }
+function restart(againstBot:boolean) { writeSave(null); location.assign(againstBot?"/play?solo":"/play"); }
 
 // ---- army doctrine picker (once per match, #4): your build identity ----
 const DOCTRINE_SECONDS = 15;
@@ -1307,14 +1369,14 @@ function syncInvest(s: StateMsg) {
 // ---- rendering ----
 function render(s: StateMsg) {
   if (terrainKey !== `${s.seed}:${s.gridW}:${s.gridH}`) {
-    resetFog(s.seed, s.gridW, s.gridH); centerOnBase(s);
-    for (const e of unitViews.values()) e.holder.destroy({ children: true }); // new match → drop stale holders
+    resetFog(s.seed, s.gridW, s.gridH);
+    for (const e of unitViews.values()) e.holder.destroy({ children: true, context: true, style: true }); // new match → drop stale holders
     unitViews.clear();
     resetForge(); lastCardSig = ""; lastUltSig = ""; // new match → reset forge bench + force a fresh render
   }
   renderFog(s); // unexplored = black · explored = dim memory · visible = bright
   // transient entities (rebuilt each state); units are persistent + interpolated, so don't wipe them
-  for (const c of transientFx) c.destroy({ children: true });
+  for (const c of transientFx) c.destroy({ children: true, context: true, style: true });
   transientFx.length = 0;
   const addT = (g: Container) => { entityLayer.addChild(g); transientFx.push(g); };
   if (s.rally) addT(makeRally(s.rally, s));
@@ -1322,6 +1384,9 @@ function render(s: StateMsg) {
   for (const d of s.drops ?? []) addT(makeDrop(d, s));
   for (const b of s.bases) { addT(makeAirstrip(b, s)); addT(makeBase(b, s)); }
   reconcileUnits(s); // create/update/remove persistent unit holders; the ticker glides them
+}
+
+function updateHud(s:StateMsg) {
   if (hovered) hovered = s.units.find((u) => u.id === hovered!.id) ?? null;
   if (pinned) pinned = s.units.find((u) => u.id === pinned!.id) ?? null; // drop the pin if the unit died
   updateReadout();
@@ -2314,6 +2379,9 @@ function placeHolder(e: UnitView, s: StateMsg) {
   e.holder.x = isoX(e.gx, e.gy);
   e.holder.y = isoY(e.gx, e.gy) - elevAt(e.gx, e.gy, s.seed, s.gridW, s.gridH);
   e.holder.zIndex = e.gx + e.gy;
+  const sx=world.x+cam.scale*e.holder.x, sy=world.y+cam.scale*e.holder.y;
+  const margin=180*cam.scale;
+  e.holder.visible=sx>=-margin && sy>=-margin && sx<=app.screen.width+margin && sy<=app.screen.height+margin;
 }
 
 function reconcileUnits(s: StateMsg) {
@@ -2336,7 +2404,7 @@ function reconcileUnits(s: StateMsg) {
       placeHolder(e, s); // place new units immediately (no glide from origin)
     }
     e.u = u; e.tgx = u.x; e.tgy = u.y; // server position is the glide target
-    if (e.art && !e.sheet && sheets.has(u.unit)) { e.art.destroy({ children: true }); e.art = null; } // baked sheet just arrived → swap legacy art for the sprite
+    if (e.art && !e.sheet && sheets.has(u.unit)) { e.art.destroy({ children: true, context: true, style: true }); e.art = null; } // baked sheet just arrived → swap legacy art for the sprite
     if (!e.art) { const a = unitArt(u, s); e.art = a.root; e.rotors = a.rotors; e.baseG = a.baseG; e.topG = a.topG; e.spinner = a.spinner; e.legsG = a.legsG; e.spr = a.spr ?? null; e.shadowSpr = a.shadowSpr ?? null; e.sheet = a.sheet ?? null; e.holder.addChild(a.root); } // build geometry ONCE
     updateUnitArt(e, u, s); // cheap per-state refresh: rotate to heading + redraw hp/ring (no rebuild)
     e.holder.scale.set(u.scale ?? 1); // ULTIMATE elites (mammoth/titan/crawler) render big
@@ -2347,10 +2415,10 @@ function reconcileUnits(s: StateMsg) {
     if (d && famOf(d.kind) === "gunner") startFallOver(e); // infantry: tip over + fade (keeps its art briefly)
     else if (d) { // vehicle: explode w/ shrapnel; ground vehicles leave a charred husk, aircraft leave only debris
       spawnDeathBlast(d.x, d.y, d.kind, d.scale ?? 1, e.vsx, e.vsy);
-      if (UNIT_STATS[d.kind as UnitType]?.flying) e.holder.destroy({ children: true });
+      if (UNIT_STATS[d.kind as UnitType]?.flying) e.holder.destroy({ children: true, context: true, style: true });
       else leaveWreck(e);
     }
-    else e.holder.destroy({ children: true }); // left vision (fog) — silent removal, no death FX
+    else e.holder.destroy({ children: true, context: true, style: true }); // left vision (fog) — silent removal, no death FX
     unitViews.delete(id);
   }
 }
@@ -2367,7 +2435,11 @@ app.ticker.add(() => {
     e.vr += (unitSight(e.u, s) - e.vr) * k; // ease vision radius (high-ground changes it)
     placeHolder(e, s);
   }
-  rebuildVisionMask(); // shroud glides with the eased unit positions + radii
+  const now=performance.now();
+  if (now-lastFogFrame >= 1000/30) {
+    rebuildVisionMask();
+    lastFogFrame=now;
+  }
 });
 
 // per-frame character animation: spin helicopter rotors continuously; run infantry legs while moving.
@@ -2719,6 +2791,32 @@ window.addEventListener("pointerup", () => {
 });
 
 
+
+function graphicsFailure(error:unknown, count:number) {
+  if (count===1 || count===2) console.error("Battlefield frame failed", error);
+  if (count<2 || !tactical.canvas.hidden) return;
+  switchMap(true);
+  showNotice("Switched to tactical view. The match is still running.", "info");
+}
+
+startFrames(time=>{
+  if (!tactical.canvas.hidden) {
+    if (latestState) tactical.draw(time,latestState,world.x,world.y,cam.scale);
+    return;
+  }
+  if (contextLost) return;
+  if (redraw && latestState) {
+    redraw=false;
+    if (rebuildTerrain) {
+      rebuildTerrain=false;
+      bakeTerrain(latestState.seed,latestState.gridW,latestState.gridH);
+      if (expRT) app.renderer.render({container:expScene,target:expRT,clear:true});
+    }
+    lastFogFrame=-Infinity;
+    render(latestState);
+  }
+  app.ticker.update(time);
+}, graphicsFailure);
 
 // DEV-only: window.__agi.focus("tank", 4) centers the camera on the first visible unit of a type (art review).
 if ((import.meta as any).env?.DEV) (window as any).__agi = {

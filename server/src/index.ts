@@ -2,7 +2,7 @@
 import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
-import { GameState, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
+import { GameState, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
 import { UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
@@ -34,6 +34,7 @@ interface Room {
   advisors: (AdvisorRunner | null)[]; // investment advisor per player
   decisions: (DecisionRunner | null)[]; // strategic-fork engine per player
   bot: boolean;
+  botForges: number[];
   netTick: number;
   over: boolean;
   started: boolean; // the sim is PAUSED until every human has picked an army doctrine (or the backstop fires)
@@ -108,11 +109,20 @@ function seed(g: GameState, player: number, bot: boolean) {
 }
 const randFaction = (): Faction => FACTIONS[Math.floor(Math.random() * FACTIONS.length)];
 
-export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number) {
+// Save only mutable solo state. The large terrain grid and routing fields
+// are rebuilt from the original map seed, and visual effects expire on reload.
+export function checkpoint(room:Room) {
+  if (!room.bot || !room.started || room.over) return null;
+  const {flow,passGrid,dynFlow,shots,deaths,ufx,...game}=room.game;
+  return {version:1,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
+    advisor:room.advisors[0]?.checkpoint()};
+}
+export type Snapshot = NonNullable<ReturnType<typeof checkpoint>>;
+export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, saved?:Snapshot) {
   const game = newGame(mapSeed);
   const members: Member[] = humans.map((ws, i) => ({ ws, player: i }));
   const runners: (FieldGeneralRunner | null)[] = [createFieldGeneral(0), bot ? null : createFieldGeneral(1)];
-  const advisors: (AdvisorRunner | null)[] = [createAdvisor(0), bot ? null : createAdvisor(1)];
+  const advisors: (AdvisorRunner | null)[] = [createAdvisor(0,saved?.advisor), bot ? null : createAdvisor(1)];
   const decisions: (DecisionRunner | null)[] = [createDecisionRunner(0), bot ? null : createDecisionRunner(1)];
 
   // the sim stays PAUSED until every HUMAN picks a doctrine + faction; non-human (bot) slots are pre-chosen.
@@ -120,14 +130,25 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number) {
   for (const m of members) isHuman[m.player] = true;
   const chosen = [0, 1].map((i) => !isHuman[i]);
   // Bots get a random faction + opening forces now; humans are seeded when they pick (see chooseArmyDoctrine).
-  for (const i of [0, 1]) if (!isHuman[i]) { setFaction(game, i, randFaction()); seed(game, i, true); }
+  if (!saved) for (const i of [0, 1]) if (!isHuman[i]) { setFaction(game, i, randFaction()); seed(game, i, true); }
 
+  restoreBeacons(saved?.beacons ?? []);
+  if (saved) {
+    Object.assign(game, saved.game);
+    chosen.fill(true);
+  }
   const room: Room = {
-    id: mapSeed, game, members, runners, advisors, decisions, bot, netTick: 0, over: false,
-    started: false, chosen, 
+    id: mapSeed, game, members, runners, advisors, decisions, bot, botForges: saved?.botForges ?? [], netTick: game.tick, over: false,
+    started: !!saved, chosen,
   };
   for (const m of members) {
 
+    if (saved) {
+      sendOwnCamps(m.ws,game,m.player);
+      sendState(m.ws,game,m.player);
+      send(m.ws,{type:"notice",level:"info",text:"Solo battle resumed from this tab."});
+      continue;
+    }
     send(m.ws, { type: "notice", level: "info", text: `Matched — you are Player ${m.player + 1} (vs ${bot ? "bot" : "human"}). Pick your doctrine to begin.` });
     sendOwnCamps(m.ws, game, m.player);
     sendState(m.ws, game, m.player);
@@ -161,6 +182,14 @@ export function startMatch(room: Room) {
 export function tickRoom(room: Room) {
   if (room.over || !room.started) return; // PAUSED until doctrines are picked — sim does not advance
   const g = room.game;
+  while (room.botForges.length && room.botForges[0] <= g.tick) {
+    room.botForges.shift();
+    const a=Math.floor(Math.random()*5), b=Math.floor(Math.random()*5);
+    const inventory=g.players[1].artifacts;
+    inventory[a]=Math.max(inventory[a],a===b?2:1);
+    inventory[b]=Math.max(inventory[b],1);
+    forgeUltimate(g,1,a,b);
+  }
   step(g);
 
   // each human player's field general evaluates (event-gated); notices go only to that player
@@ -383,14 +412,7 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
       // single-player: 5s later the bot opponent forges a RANDOM ultimate from its own army, so the AI keeps pace.
       const foe = player === 0 ? 1 : 0;
       if (room.bot && !room.members.some((m) => m.player === foe)) {
-        setTimeout(() => {
-          if (room.over) return;
-          const a = Math.floor(Math.random() * 5), b = Math.floor(Math.random() * 5); // any of the 15 artifact pairs
-          const fp = g.players[foe];
-          fp.artifacts[a] = Math.max(fp.artifacts[a], a === b ? 2 : 1); // top up so the bot can always forge
-          fp.artifacts[b] = Math.max(fp.artifacts[b], 1);
-          forgeUltimate(g, foe, a, b);
-        }, 5000);
+        room.botForges.push(g.tick + 5*TICK_HZ);
       }
     } else {
       send(ws, { type: "notice", level: "error", text: "Not enough artifacts to forge that ultimate." });
