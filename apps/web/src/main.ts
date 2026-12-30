@@ -14,7 +14,7 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Assets, Container, Graphics, Rectangle, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
 import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
 import { ARTIFACTS, ULTIMATES, ultimateFor } from "../../../shared/ultimates.js";
@@ -448,7 +448,11 @@ const myFaction = (): Faction => (latestState?.faction ?? pickedFaction ?? "anth
 function ultDisplayName(ult: { effect: { kind: string; unit?: UnitType; count?: number }; name: string } | undefined): string {
   if (!ult) return "?";
   const eff = ult.effect;
-  if (eff.kind === "spawn" && eff.unit) { const label = UNIT_STATS[ultUnitFor(eff.unit, myFaction())].label; return (eff.count ?? 1) > 1 ? `${label} ×${eff.count}` : label; }
+  if (eff.kind === "spawn" && eff.unit) {
+    const unit = ultUnitFor(eff.unit, myFaction());
+    const count = unit === "nod_dronewing" ? 1 : eff.count ?? 1;
+    return UNIT_STATS[unit].label + (count > 1 ? ` ×${count}` : "");
+  }
   return ult.name;
 }
 function renderForge(_inv: number[]) {
@@ -462,7 +466,9 @@ function renderForge(_inv: number[]) {
   const btn = document.createElement("button"); btn.className = "send"; btn.textContent = "⚡ Forge";
   if (slotA !== null && slotB !== null) {
     const ult = ultimateFor(slotA, slotB);
-    prev.innerHTML = `<span class="fhead"><span class="fico">${ULT_ICON[ult?.id ?? ""] ?? ""}</span><span class="fn">${ultDisplayName(ult)}</span></span><span class="fb">${ult?.blurb ?? ""}</span>`;
+    const unit = ult?.effect.kind === "spawn" ? ultUnitFor(ult.effect.unit, myFaction()) : undefined;
+    const description = unit ? `<b>${roleName(unit)}</b><br>${UNIT_STATS[unit].blurb}` : ult?.blurb ?? "";
+    prev.innerHTML = `<span class="fhead"><span class="fico">${ULT_ICON[ult?.id ?? ""] ?? ""}</span><span class="fn">${ultDisplayName(ult)}</span></span><span class="fb">${description}</span>`;
     btn.disabled = false;
     btn.onclick = () => { sendCmd({ type: "forgeUltimate", a: slotA, b: slotB }); resetForge(); if (latestState) updateInventory(latestState); };
   } else {
@@ -2578,23 +2584,32 @@ function updateReadout() {
     : `<span class="uc-doc bld">building</span><span class="sub"> stationary</span>`;
 
   const frac = Math.max(0, u.hp / u.maxHp);
+  const chassis = st.building ? "Building" : { infantry: "Infantry", armor: "Armor", air: "Aircraft" }[targetClass(u.unit)];
+  const matchups = (["infantry", "armor", "air"] as const).map(target => {
+    const mult = effectiveness(u.unit, target);
+    const value = target === "air" && firesRockets(u.unit) ? "1 hit" : mult ? `${mult}×` : "—";
+    const label = { infantry: "Infantry", armor: "Armor & sites", air: "Air" }[target];
+    return `<span class="${mult >= 1 ? "strong" : ""}">${label}<b>${value}</b></span>`;
+  }).join("");
   readoutEl.innerHTML =
     `<div class="uc">` +
     `<div class="uc-hd"><span class="uc-name">${st.label}</span><span class="uc-id">#${u.id}</span>` +
     `<span class="uc-badge" style="color:${teamCol};border-color:${teamCol}">${mine ? "YOURS" : "ENEMY"}</span>` +
     `${pinned ? `<span class="uc-pin">📌 pinned</span>` : ""}</div>` +
     `<div class="uc-doctrine">${doctrine}</div>` +
-    `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${u.hp} / ${u.maxHp} HP</span></div>` +
+    `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${Math.ceil(u.hp)} / ${u.maxHp} HP</span></div>` +
+    `<div class="uc-role">${roleName(u.unit)}<span>${chassis}</span></div>` +
+    (st.dmg ? `<div class="uc-matchups">${matchups}</div>` : "") +
     `<div class="uc-stats">` +
-    stat("Damage", String(effDmg), b.damage > 1 ? `+${pct(b.damage)}%` : "") +
+    stat("Base hit", st.airOnly ? "Lethal" : st.dmg ? String(effDmg) : "—", st.dmg && !st.airOnly && b.damage > 1 ? `+${pct(b.damage)}%` : "") +
     stat("Range", String(effRange) + (hg ? ` <span class="hi">+${hg}</span>` : ""), b.range > 1 ? `+${pct(b.range)}%` : "") +
     stat("Accuracy", st.accuracy > 0 ? Math.round(st.accuracy * 100) + "%" : "—") +
     stat("Vision", String(vision), b.range > 1 ? `+${pct(b.range)}%` : "") +
-    stat("Fire rate", st.attackEvery >= 9999 ? "—" : `every ${st.attackEvery}t`) +
+    stat("Fire rate", !st.dmg ? "—" : st.rearmSecs ? `${st.rearmSecs}s reload` : `every ${st.attackEvery}t`) +
     stat("Move", st.stationary ? "stationary" : `every ${st.moveEvery}t${st.flying ? " ✈" : ""}`, b.speed > 1 ? `+${pct(b.speed)}%` : "") +
     `</div>` +
     `<div class="uc-ups"><div class="uc-ups-h">${mine ? "UPGRADES ON THIS UNIT" : "ENEMY — upgrades unknown"}</div>${mine ? upRows : ""}</div>` +
-    `<div class="uc-foot">${ground} · cost ${st.cost} · @ ${u.x},${u.y}</div>` +
+    `<div class="uc-foot">${ground} · cost ${st.cost} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
     `</div>`;
 }
 
@@ -2776,9 +2791,10 @@ function renderSankey() {
   mk("rect", { x: incX, y: S_TOP, width: incW, height: S_HC, rx: 2, fill: "#cdd6e0" }, sankeyEl);
   mk("text", { x: incX, y: 13, "font-size": 10 }, sankeyEl).textContent = `Income +${latestState.incomePerSec}/s`; // pinned near the top, clear of the bars
 
-  // Fit-based layout: 5 stacked bands (3 camps + turrets + savings) sum to `usable`, so the
+  // Fit-based layout: stacked bands (camps + turrets + savings) sum to `usable`, so the
   // chart never overflows. Each band = a floor + a share of the remainder by %.
-  const CAMP_MIN = 12, UNIT_MIN = 7, n = TRAINABLE.length, NB = camps.length + 2; // camps + turret + savings
+  const trainable = trainableFor(latestState.faction);
+  const CAMP_MIN = 12, UNIT_MIN = 12, NB = camps.length + 2; // camps + turret + savings
   const usable = Math.max(40, S_HC - (NB - 1) * GAP);
   const remainder = Math.max(1, usable - NB * CAMP_MIN);
   sankeyPxPerPct = remainder / 100;
@@ -2797,18 +2813,20 @@ function renderSankey() {
     mk("text", { x: 14, y: y + h / 2 + 3.5, "font-size": 10, "fill-opacity": on ? 1 : 0.6 }, sankeyEl).textContent = b.label;
 
     if (b.camp) {
-      // split this camp band across unit types — sub-bands sum to the band height (fit)
-      const W = TRAINABLE.reduce((a, u) => a + mixOf(b.camp!, u), 0);
+      // Reserve labels only for units being trained. Split the remaining space by share.
+      const camp = b.camp;
+      const active = trainable.filter(u => mixOf(camp, u) > 0);
+      const total = active.reduce((sum, u) => sum + mixOf(camp, u), 0);
+      const reserved = h >= active.length * UNIT_MIN ? UNIT_MIN : 0;
       let ySeg = y;
-      for (const u of TRAINABLE) {
-        const w = mixOf(b.camp, u);
-        const segH = W <= 0 ? h / n : h >= n * UNIT_MIN ? UNIT_MIN + (w / W) * (h - n * UNIT_MIN) : (w / W) * h;
-        if (segH < 0.5) continue;
-        const onu = w > 0;
-        mk("path", { d: ribbon(campX + campW, ySeg, ySeg + segH, unitX, ySeg, ySeg + segH), fill: b.col, "fill-opacity": onu ? 0.2 : 0.07 }, sankeyEl);
-        mk("rect", { x: unitX, y: ySeg, width: unitW, height: segH, rx: 2, fill: b.col, "fill-opacity": onu ? 0.95 : 0.34 }, sankeyEl);
-        if (segH > 11) mk("text", { x: unitX + unitW + 4, y: ySeg + segH / 2 + 3.5, "font-size": 10, "fill-opacity": onu ? 1 : 0.55 }, sankeyEl).textContent =
-          `${UNIT_STATS[u].label.replace(" Infantry", "")} ${Math.round((W > 0 ? w / W : 0) * 100)}%`;
+      for (const u of active) {
+        const share = mixOf(camp, u) / total;
+        const segH = reserved + share * (h - active.length * reserved);
+        const label = UNIT_STATS[u].label + " " + Math.round(share * 100) + "%";
+        mk("path", { d: ribbon(campX + campW, ySeg, ySeg + segH, unitX, ySeg, ySeg + segH), fill: b.col, "fill-opacity": on ? 0.2 : 0.07 }, sankeyEl);
+        const band = mk("rect", { x: unitX, y: ySeg, width: unitW, height: segH, rx: 2, fill: b.col, "fill-opacity": on ? 0.95 : 0.34 }, sankeyEl);
+        mk("title", {}, band).textContent = label + " · " + roleName(u);
+        if (segH > 11) mk("text", { x: unitX + unitW + 4, y: ySeg + segH / 2 + 3.5, "font-size": 10, "fill-opacity": on ? 1 : 0.55 }, sankeyEl).textContent = label;
         ySeg += segH;
       }
     }

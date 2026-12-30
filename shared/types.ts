@@ -63,6 +63,9 @@ export interface UnitState {
   regen?: number; // hp regenerated per tick
   disabledUntil?: number; // tick until which the unit is frozen (stasis) — can't move or fire
   repairing?: boolean; // aircraft below 35% HP: broken off to land at the home airstrip and repair
+  // Simulation only. Save unfinished detours so a resumed unit keeps passing on the same side.
+  detour?: { tx: number; ty: number; at: number; until: number; steps: number[] };
+  rerouteAt?: number;
   rocketReadyAt?: number; // next launch tick, shared by ground and air targets
   rearming?: boolean; // one-shot jets (Fire/Tesla Jet): spent their shot — flying home to reload on the strip
 }

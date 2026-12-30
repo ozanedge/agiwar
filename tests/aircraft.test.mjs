@@ -76,14 +76,16 @@ test("misses do no damage, reloads block repeat launches, ground combat and ordi
   assert.equal(api.canTargetAir("drone"),false);
 });
 
-test("aircraft have twice their former cruise speed and quarter health at every size",()=>{
+test("aircraft have twice their former cruise speed and at most quarter health at every size",()=>{
   // Baselines are [health before global HP scaling, ticks per coarse cell].
   const old={drone:[10,2],jet:[45,1],interceptor:[38,.67],wraith:[55,2],gunship:[130,3],dronewing:[14,2],
     firejet:[60,3],singularity:[120,9],nod_jet:[36,1],nod_interceptor:[30,1],nod_wraith:[44,2],
     nod_gunship:[104,3],nod_dronewing:[320,5],nod_firejet:[48,3],nod_singularity:[96,8]};
+  const lightened={wraith:9,firejet:8,singularity:24,nod_wraith:7,nod_dronewing:17,nod_firejet:7,nod_singularity:20};
   for(const kind of aircraft){
     const [hp,period]=old[kind];
-    assert.equal(UNIT_STATS[kind].maxHp,hp/4,kind);
+    assert.equal(UNIT_STATS[kind].maxHp,lightened[kind]??hp/4,kind);
+    assert.ok(UNIT_STATS[kind].maxHp<=hp/4,kind);
     assert.equal(UNIT_STATS[kind].moveEvery,period/2,kind);
   }
   const {source}=duel("jet","tank",38,120);

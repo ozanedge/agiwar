@@ -6,7 +6,7 @@ type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
-import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
+import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
 import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
@@ -109,12 +109,23 @@ function seed(g: GameState, player: number, bot: boolean) {
 }
 const randFaction = (): Faction => FACTIONS[Math.floor(Math.random() * FACTIONS.length)];
 
+// Unscaled unit health in v2 saves, for chassis changed by the combat rebalance.
+const previousHP: Partial<Record<UnitType, number>> = {
+  gunner: 30, rocket: 30, humvee: 16, turret: 160, baseturret: 400,
+  wraith: 13.75, firejet: 15, mammoth: 260, siege: 230, warmech: 170,
+  titan: 200, tesla: 60, railwalker: 65, spitter: 30, devourer: 55,
+  singularity: 30, nod_flamer: 24, nod_rocket: 22, nod_buggy: 14, nod_turret: 130,
+  nod_wraith: 11, nod_dronewing: 80, nod_firejet: 12, nod_mammoth: 208, nod_siege: 184,
+  nod_warmech: 136, nod_titan: 160, nod_tesla: 48, nod_railwalker: 52, nod_spitter: 24,
+  nod_devourer: 44, nod_singularity: 24,
+};
+
 // Save only mutable solo state. The large terrain grid and routing fields
 // are rebuilt from the original map seed, and visual effects expire on reload.
 export function checkpoint(room:Room) {
   if (!room.bot || !room.started || room.over) return null;
   const {flow,passGrid,dynFlow,shots,deaths,ufx,...game}=room.game;
-  return {version:2,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
+  return {version:3,seed:room.id,game,beacons:supportBeacons(),botForges:room.botForges,
     advisor:room.advisors[0]?.checkpoint()};
 }
 export type Snapshot = NonNullable<ReturnType<typeof checkpoint>>;
@@ -138,10 +149,22 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
     const old=game.outposts;
     Object.assign(game, saved.game);
     if(!saved.game.front) game.outposts=old;
-    if (saved.version === 1) {
-      // Keep health percentages and in-progress airstrip repairs on old saves.
-      for (const u of game.units) if (UNIT_STATS[u.unit]?.flying) {
-        const maxHp = Math.max(1, Math.round(u.maxHp / 4));
+    if (saved.version < 3) {
+      // Preserve upgrade bonuses, damage fraction and any airstrip repair in progress.
+      for (const u of game.units) {
+        const stats = UNIT_STATS[u.unit];
+        if (u.regen) {
+          for (const {effect} of Object.values(ULTIMATES)) {
+            if (effect.kind === "spawn" && ultUnitFor(effect.unit, game.players[u.owner].faction) === u.unit) {
+              u.regen = effect.regen;
+              break;
+            }
+          }
+        }
+        const old = previousHP[u.unit] ?? stats.maxHp;
+        const factor = (saved.version === 1 && stats.flying ? 0.25 : 1) * stats.maxHp / old;
+        if (factor === 1) continue;
+        const maxHp = Math.max(1, Math.round(u.maxHp * factor));
         const ratio = maxHp / u.maxHp;
         u.hp *= ratio;
         u.maxHp = maxHp;

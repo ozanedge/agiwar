@@ -28,7 +28,24 @@ export const DEFAULT_BUILD_RADIUS = 32 * GRID_SCALE;
 // Global HP scale applied to every unit at spawn (higher = longer fights). Structures (bases/outposts) are unaffected.
 export const UNIT_HP_MULT = 2;
 
+// A unit has one profile. Only the two named specialist profiles cover
+// two classes. Bases, turrets and outposts use the same column as armor.
+export type TargetClass = "infantry" | "armor" | "air";
+export const MATCHUPS = {
+  infantry:    { infantry: 2,   armor: 0.1,  air: 0 },
+  armor:       { infantry: 0.1, armor: 1.6,  air: 0 },
+  air:         { infantry: 0.1, armor: 0.1,  air: 1.8 },
+  infantryAir: { infantry: 1.5, armor: 0.1,  air: 1.3 },
+  armorAir:    { infantry: 0.1, armor: 1.35, air: 1.3 },
+  scout:       { infantry: 0,   armor: 0,    air: 0 },
+} as const;
+export type CombatRole = keyof typeof MATCHUPS;
+export const ROLE_NAMES: Record<CombatRole, string> = {
+  infantry: "Anti-infantry", armor: "Anti-armor & siege", air: "Anti-air",
+  infantryAir: "Infantry + air specialist", armorAir: "Armor + air specialist", scout: "Unarmed scout",
+};
 export interface UnitTypeStats {
+  role: CombatRole;
   label: string;
   maxHp: number;
   /** move one cell every N ticks — lower is faster. */
@@ -58,86 +75,73 @@ export interface UnitTypeStats {
   airOnly?: boolean;
   /** after EVERY shot this unit must fly home and reload on the airstrip for this many seconds. */
   rearmSecs?: number;
-  /** fires machine-gun bullets: ineffective vs tanks, very ineffective vs aircraft. */
-  mg?: boolean;
-  /** infantry anti-tank warhead, double damage against tanks. */
-  antiTank?: boolean;
   blurb: string;
 }
 
 export const UNIT_STATS: Record<UnitType, UnitTypeStats> = {
   // range is in (fine) cells = GRID_SCALE × the old coarse reach, so physical attack range is unchanged.
   // ANTHROPIC (GDI) base roster — conventional, durable, costlier.
-  gunner: { label: "Minigunner", maxHp: 30, moveEvery: 4, attackEvery: 4, dmg: 2, cost: 50, range: 4, accuracy: 0.72, mg: true, family: "gunner", blurb: "balanced infantry" },
-  rocket: { label: "Rocket Trooper", maxHp: 30, moveEvery: 4, attackEvery: 7, dmg: 8, cost: 110, range: 8, accuracy: 0.82, antiTank: true, family: "gunner", blurb: "anti-tank rockets, one hit downs aircraft" },
-  tank: { label: "Medium Tank", maxHp: 80, moveEvery: 8, attackEvery: 6, dmg: 6, cost: 150, range: 4, accuracy: 0.8, family: "tank", blurb: "strong but slow" },
-  humvee: { label: "APC", maxHp: 16, moveEvery: 2, attackEvery: 4, dmg: 1, cost: 40, range: 4, accuracy: 0.6, mg: true, family: "humvee", blurb: "fast but lightly armored" },
-  drone: { label: "Orca Scout", maxHp: 2.5,   moveEvery: 1,     attackEvery: 99, dmg: 0, cost: 90, range: 44, accuracy: 0, flying: true, family: "drone", blurb: "unarmed, huge vision, flies over terrain" },
-  turret: { label: "Guard Tower", maxHp: 160, moveEvery: 9999, attackEvery: 5, dmg: 7, cost: 220, range: 28, accuracy: 0.85, stationary: true, building: true, family: "turret", blurb: "placed strongpoint" },
-  baseturret: { label: "Base Cannon", maxHp: 400, moveEvery: 9999, attackEvery: 4, dmg: 22, cost: 0, range: 48, accuracy: 0.9, stationary: true, building: true, family: "turret", blurb: "base defense: powerful, long-range emplacement" },
+  gunner: { label: "Minigunner",        role: "infantry",    maxHp: 28,    moveEvery: 4, attackEvery: 3, dmg: 3, cost: 50, range: 4, accuracy: 0.72, family: "gunner", blurb: "minigun tears through infantry, weak against armor" },
+  rocket: { label: "Rocket Trooper",    role: "armorAir",    maxHp: 16,    moveEvery: 4, attackEvery: 7, dmg: 8, cost: 110, range: 8, accuracy: 0.82, family: "gunner", blurb: "fragile anti-tank and air specialist, slow reload" },
+  tank: { label: "Medium Tank",       role: "armor",       maxHp: 80,    moveEvery: 8, attackEvery: 6, dmg: 6, cost: 150, range: 4, accuracy: 0.8, family: "tank", blurb: "armored line unit, shells vehicles and buildings" },
+  humvee: { label: "APC",               role: "infantry",    maxHp: 38,    moveEvery: 2, attackEvery: 4, dmg: 2, cost: 40, range: 4, accuracy: 0.6, family: "humvee", blurb: "fast infantry escort with light machine guns" },
+  drone: { label: "Orca Scout",        role: "scout",       maxHp: 2.5,   moveEvery: 1,     attackEvery: 99, dmg: 0, cost: 90, range: 44, accuracy: 0, flying: true, family: "drone", blurb: "unarmed, huge vision, flies over terrain" },
+  turret: { label: "Guard Tower",       role: "infantry",    maxHp: 66,    moveEvery: 9999, attackEvery: 5, dmg: 5, cost: 220, range: 28, accuracy: 0.85, stationary: true, building: true, family: "turret", blurb: "anti-infantry strongpoint" },
+  baseturret: { label: "Base Cannon",       role: "armorAir",    maxHp: 58,    moveEvery: 9999, attackEvery: 8, dmg: 11, cost: 0, range: 48, accuracy: 0.9, stationary: true, building: true, family: "turret", blurb: "long-range anti-armor and air defense, vulnerable to infantry" },
 
-  // ===== ULTIMATE SUMMON UNITS — each is excellent at ONE niche and weak elsewhere (no all-rounders).
+  // Summoned units specialize by target class. High sustained fire, burst or reach costs durability.
   // Power is balanced across damage / durability / mobility / range: high firepower comes with low HP,
   // heavy armor comes with crawling speed, swarms trade per-unit strength for numbers, etc. =====
   // AIR — fast & flying, but lightly armored.
-  jet:         { label: "Fighter Jet",    maxHp: 11.25, moveEvery: 0.5,   attackEvery: 3, dmg: 6,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "jet",       blurb: "very fast flyer, light armor" },
-  interceptor: { label: "Interceptor",    maxHp: 9.5,   moveEvery: 0.335, attackEvery: 2, dmg: 9,  cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "fastest flyer, fragile missile fighter" },
-  wraith:      { label: "Wraith",         maxHp: 13.75, moveEvery: 1,     attackEvery: 5, dmg: 14, cost: 0, range: 12 * GRID_SCALE, accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "flying sniper: long range, slow fire" },
-  gunship:     { label: "Gunship",        maxHp: 32.5,  moveEvery: 1.5,   attackEvery: 2, dmg: 5,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, summon: true, family: "gunship",   blurb: "fast, lightly armored gunship with rapid cannon" },
-  dronewing:   { label: "Drone Swarm",    maxHp: 3.5,   moveEvery: 1,     attackEvery: 4, dmg: 3,  cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.7,  flying: true, summon: true, family: "drone",     blurb: "swarm of small fast flyers" },
-  firejet:     { label: "Fire Jet",       maxHp: 15,    moveEvery: 1.5,   attackEvery: 3, dmg: 999, cost: 0, range: 4 * GRID_SCALE, accuracy: 0.95, flying: true, momentum: true, summon: true, airOnly: true, rearmSecs: 30, family: "jet", blurb: "hunts aircraft at short range, 30s base reload after every shot" },
+  jet:         { label: "Fighter Jet",       role: "air",         maxHp: 11.25, moveEvery: 0.5,   attackEvery: 3, dmg: 6, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "jet",       blurb: "fast missile fighter, weak ground attack" },
+  interceptor: { label: "Interceptor",       role: "air",         maxHp: 9.5,   moveEvery: 0.335, attackEvery: 2, dmg: 9, cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "very fast aircraft hunter, fragile" },
+  wraith:      { label: "Wraith",            role: "armorAir",    maxHp: 9,     moveEvery: 1,     attackEvery: 5, dmg: 14, cost: 0, range: 12 * GRID_SCALE, accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "fragile long-range missile strike aircraft" },
+  gunship:     { label: "Gunship",           role: "infantryAir", maxHp: 32.5,  moveEvery: 1.5,   attackEvery: 3, dmg: 4, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, summon: true, family: "gunship",   blurb: "rapid cannon against infantry and aircraft" },
+  dronewing:   { label: "Drone Swarm",       role: "air",         maxHp: 3.5,   moveEvery: 1,     attackEvery: 4, dmg: 3, cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.7,  flying: true, summon: true, family: "drone",     blurb: "small, fragile air patrol drones" },
+  firejet:     { label: "Fire Jet",          role: "air",         maxHp: 8,     moveEvery: 1.5,   attackEvery: 3, dmg: 9, cost: 0, range: 4 * GRID_SCALE, accuracy: 0.95, flying: true, momentum: true, summon: true, airOnly: true, rearmSecs: 30, family: "jet", blurb: "hunts aircraft only, 30s reload at base" },
   // ARMOR — durable, but slow.
-  mammoth:     { label: "Mammoth Tank",   maxHp: 260, moveEvery: 10, attackEvery: 6, dmg: 14, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "tank",                  blurb: "juggernaut: huge HP, very slow" },
-  siege:       { label: "Siege Crawler",  maxHp: 230, moveEvery: 12, attackEvery: 7, dmg: 22, cost: 0, range: 11 * GRID_SCALE, accuracy: 0.9,  summon: true, family: "tank",                  blurb: "long-range siege, crawls, slow fire" },
-  warmech:     { label: "War Mech",       maxHp: 170, moveEvery: 7,  attackEvery: 3, dmg: 8,  cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "mech",                  blurb: "tanky bruiser, sustained fire, slow" },
-  titan:       { label: "Regen Titan",    maxHp: 200, moveEvery: 8,  attackEvery: 5, dmg: 7,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "mech",                  blurb: "self-healing wall, low damage" },
+  mammoth:     { label: "Mammoth Tank",      role: "armor",       maxHp: 120,   moveEvery: 10, attackEvery: 10, dmg: 8, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "tank",                  blurb: "heavy armor with a slow anti-armor cannon" },
+  siege:       { label: "Siege Crawler",     role: "armor",       maxHp: 27,    moveEvery: 12, attackEvery: 7, dmg: 22, cost: 0, range: 11 * GRID_SCALE, accuracy: 0.9,  summon: true, family: "tank",                  blurb: "long-range bombardment, needs protection" },
+  warmech:     { label: "War Mech",          role: "infantry",    maxHp: 43,    moveEvery: 7,  attackEvery: 4, dmg: 6, cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "mech",                  blurb: "sustained anti-infantry fire" },
+  titan:       { label: "Regen Titan",       role: "infantry",    maxHp: 114,   moveEvery: 8,  attackEvery: 7, dmg: 4, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "mech",                  blurb: "self-repairing shield with light machine guns" },
   // ENERGY — high firepower, but fragile.
-  tesla:       { label: "Tesla Coil",     maxHp: 60,  moveEvery: 4,  attackEvery: 1, dmg: 4,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "tesla",                 blurb: "shreds with rapid arcs, fragile" },
-  railwalker:  { label: "Railgun Walker", maxHp: 65,  moveEvery: 6,  attackEvery: 8, dmg: 34, cost: 0, range: 14 * GRID_SCALE, accuracy: 0.92, summon: true, family: "walker",                blurb: "extreme range & burst, very slow fire" },
-  spitter:     { label: "Acid Spitters",  maxHp: 30,  moveEvery: 3,  attackEvery: 4, dmg: 5,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "swarmling",             blurb: "fragile mid-range squad" },
+  tesla:       { label: "Tesla Coil",        role: "infantry",    maxHp: 22,    moveEvery: 4,  attackEvery: 1, dmg: 4, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "tesla",                 blurb: "rapid anti-infantry arcs on a delicate chassis" },
+  railwalker:  { label: "Railgun Walker",    role: "armor",       maxHp: 18,    moveEvery: 6,  attackEvery: 8, dmg: 34, cost: 0, range: 14 * GRID_SCALE, accuracy: 0.92, summon: true, family: "walker",                blurb: "extreme range, thin armor, slow reload" },
+  spitter:     { label: "Acid Spitters",     role: "infantry",    maxHp: 24,    moveEvery: 3,  attackEvery: 4, dmg: 5, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "swarmling",             blurb: "fragile mid-range infantry hunters" },
   // BIO — numbers & regeneration, but weak individually.
-  spore:       { label: "Spore Swarm",    maxHp: 12,  moveEvery: 2,  attackEvery: 4, dmg: 2,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.65, summon: true, family: "swarmling",             blurb: "huge expendable swarm" },
-  devourer:    { label: "Devourer Pack",  maxHp: 55,  moveEvery: 3,  attackEvery: 4, dmg: 5,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.75, summon: true, family: "swarmling",             blurb: "regenerating bio-bruiser pack" },
+  spore:       { label: "Spore Swarm",       role: "air",         maxHp: 12,    moveEvery: 2,  attackEvery: 4, dmg: 2, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.65, summon: true, family: "swarmling",             blurb: "expendable anti-air swarm" },
+  devourer:    { label: "Devourer Pack",     role: "infantry",    maxHp: 40,    moveEvery: 3,  attackEvery: 5, dmg: 4, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.75, summon: true, family: "swarmling",             blurb: "regenerating anti-infantry pack" },
   // GRAVITY — control by zoning with reach, but slow.
-  singularity: { label: "Singularity",    maxHp: 30,    moveEvery: 4.5,   attackEvery: 6, dmg: 10, cost: 0, range: 15 * GRID_SCALE, accuracy: 0.9,  flying: true, summon: true, family: "orb",       blurb: "floating well, longest range, slow" },
+  singularity: { label: "Singularity",       role: "armor",       maxHp: 24,    moveEvery: 4.5,   attackEvery: 6, dmg: 10, cost: 0, range: 15 * GRID_SCALE, accuracy: 0.9,  flying: true, summon: true, family: "orb",       blurb: "slow floating siege platform with extreme range" },
 
   // ===== OPENAI (Nod) ROSTER — same roles/families as Anthropic, but faster, cheaper, and frailer (rush). =====
   // base roster (attack / defense / builder / recon + turret)
-  nod_flamer:    { label: "Flamethrower",  maxHp: 24,  moveEvery: 4,  attackEvery: 3, dmg: 4,  cost: 50,  range: 3,            accuracy: 0.85, family: "gunner",  blurb: "short-range, anti-everything, fragile" },
-  nod_rocket:    { label: "Missile Squad", maxHp: 22,  moveEvery: 3,  attackEvery: 7, dmg: 8,  cost: 90,  range: 8,            accuracy: 0.82, antiTank: true, family: "gunner", blurb: "fragile, anti-tank missiles down aircraft in one hit" },
-  nod_lighttank: { label: "Light Tank",    maxHp: 60,  moveEvery: 5,  attackEvery: 5, dmg: 5,  cost: 120, range: 4,            accuracy: 0.8,  family: "tank",    blurb: "fast tank, light armor" },
-  nod_buggy:     { label: "Buggy",         maxHp: 14,  moveEvery: 1,  attackEvery: 4, dmg: 1,  cost: 40,  range: 4,            accuracy: 0.6,  mg: true, family: "humvee",  blurb: "fast, cheap, fragile" },
-  nod_bike:      { label: "Recon Bike",    maxHp: 16,  moveEvery: 1,  attackEvery: 4, dmg: 2,  cost: 60,  range: 5,            accuracy: 0.7,  family: "humvee",  blurb: "fast scout, rockets, big vision" },
-  nod_turret:    { label: "Nod Turret",    maxHp: 130, moveEvery: 9999, attackEvery: 4, dmg: 6, cost: 190, range: 26,          accuracy: 0.85, stationary: true, building: true, family: "turret", blurb: "cheaper, weaker strongpoint" },
+  nod_flamer:    { label: "Flamethrower",      role: "infantry",    maxHp: 18,    moveEvery: 4,  attackEvery: 3, dmg: 4, cost: 50,  range: 3,            accuracy: 0.85, family: "gunner",  blurb: "close-range anti-infantry fire, very fragile" },
+  nod_rocket:    { label: "Missile Squad",     role: "armorAir",    maxHp: 13,    moveEvery: 3,  attackEvery: 7, dmg: 8, cost: 90,  range: 8,            accuracy: 0.82, family: "gunner", blurb: "fragile anti-tank and air specialist, slow reload" },
+  nod_lighttank: { label: "Light Tank",        role: "armor",       maxHp: 60,    moveEvery: 5,  attackEvery: 5, dmg: 6, cost: 120, range: 4,            accuracy: 0.8,  family: "tank",    blurb: "fast anti-armor cannon with lighter plating" },
+  nod_buggy:     { label: "Buggy",             role: "infantry",    maxHp: 32,    moveEvery: 1,  attackEvery: 3, dmg: 2, cost: 40,  range: 4,            accuracy: 0.6,  family: "humvee",  blurb: "fast anti-infantry raider" },
+  nod_bike:      { label: "Recon Bike",        role: "air",         maxHp: 16,    moveEvery: 1,  attackEvery: 4, dmg: 2, cost: 60,  range: 5,            accuracy: 0.7,  family: "humvee",  blurb: "mobile anti-air rockets, weak ground attack" },
+  nod_turret:    { label: "Nod Turret",        role: "infantry",    maxHp: 54,    moveEvery: 9999, attackEvery: 4, dmg: 5, cost: 190, range: 26,          accuracy: 0.85, stationary: true, building: true, family: "turret", blurb: "rapid anti-infantry strongpoint" },
   // ultimate roster — Nod variants of each archetype (less HP, a touch faster, faster fire)
-  nod_jet:         { label: "Venom Wing",        maxHp: 9,     moveEvery: 0.5,   attackEvery: 3, dmg: 6,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "jet",       blurb: "very fast flyer, light armor" },
-  nod_interceptor: { label: "Banshee",           maxHp: 7.5,   moveEvery: 0.5,   attackEvery: 2, dmg: 9,  cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "fastest flyer, fragile missile fighter" },
-  nod_wraith:      { label: "Stealth Bomber",    maxHp: 11,    moveEvery: 1,     attackEvery: 5, dmg: 13, cost: 0, range: 12 * GRID_SCALE, accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "flying sniper: long range, slow fire" },
-  nod_gunship:     { label: "Apache Gunship",    maxHp: 26,    moveEvery: 1.5,   attackEvery: 2, dmg: 5,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, summon: true, family: "gunship",   blurb: "fast, lightly armored gunship with rapid cannon" },
-  nod_dronewing:   { label: "Heavy Gunship",     maxHp: 80,    moveEvery: 2.5,   attackEvery: 2, dmg: 8,  cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "gunship",   blurb: "large gunship with rear-facing guns, vulnerable to missiles" },
-  nod_firejet:     { label: "Tesla Jet",         maxHp: 12,    moveEvery: 1.5,   attackEvery: 3, dmg: 999, cost: 0, range: 4 * GRID_SCALE, accuracy: 0.95, flying: true, momentum: true, summon: true, airOnly: true, rearmSecs: 30, family: "jet", blurb: "hunts aircraft at short range, 30s base reload after every shot" },
-  nod_mammoth:     { label: "Tiberium Behemoth", maxHp: 208, moveEvery: 9,  attackEvery: 5, dmg: 13, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "tank",                  blurb: "juggernaut: huge HP, slow" },
-  nod_siege:       { label: "Artillery Crawler", maxHp: 184, moveEvery: 10, attackEvery: 6, dmg: 21, cost: 0, range: 11 * GRID_SCALE, accuracy: 0.9,  summon: true, family: "tank",                  blurb: "long-range siege, crawls" },
-  nod_warmech:     { label: "Cyborg Commando",   maxHp: 136, moveEvery: 6,  attackEvery: 3, dmg: 8,  cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "mech",                  blurb: "tanky bruiser, sustained fire" },
-  nod_titan:       { label: "Cyborg Reaper",     maxHp: 160, moveEvery: 7,  attackEvery: 5, dmg: 7,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "mech",                  blurb: "self-healing wall, low damage" },
-  nod_tesla:       { label: "Laser Coil",        maxHp: 48,  moveEvery: 3,  attackEvery: 1, dmg: 4,  cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "tesla",                 blurb: "shreds with rapid arcs, fragile" },
-  nod_railwalker:  { label: "Obelisk Walker",    maxHp: 52,  moveEvery: 5,  attackEvery: 7, dmg: 32, cost: 0, range: 14 * GRID_SCALE, accuracy: 0.92, summon: true, family: "walker",                blurb: "extreme range & burst, slow fire" },
-  nod_spitter:     { label: "Chem Spitters",     maxHp: 24,  moveEvery: 3,  attackEvery: 4, dmg: 5,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "swarmling",             blurb: "fragile mid-range squad" },
-  nod_spore:       { label: "Visceroid Swarm",   maxHp: 10,  moveEvery: 2,  attackEvery: 4, dmg: 2,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.65, summon: true, family: "swarmling",             blurb: "huge expendable swarm" },
-  nod_devourer:    { label: "Tiberium Fiends",   maxHp: 44,  moveEvery: 3,  attackEvery: 4, dmg: 5,  cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.75, summon: true, family: "swarmling",             blurb: "regenerating bio-bruiser pack" },
-  nod_singularity: { label: "Rift Generator",    maxHp: 24,    moveEvery: 4,     attackEvery: 5, dmg: 10, cost: 0, range: 15 * GRID_SCALE, accuracy: 0.9,  flying: true, summon: true, family: "orb",       blurb: "floating well, longest range, slow" },
+  nod_jet:         { label: "Venom Wing",        role: "air",         maxHp: 9,     moveEvery: 0.5,   attackEvery: 3, dmg: 6, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "jet",       blurb: "fast missile fighter, weak ground attack" },
+  nod_interceptor: { label: "Banshee",           role: "air",         maxHp: 7.5,   moveEvery: 0.5,   attackEvery: 2, dmg: 9, cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "very fast aircraft hunter, fragile" },
+  nod_wraith:      { label: "Stealth Bomber",    role: "armorAir",    maxHp: 7,     moveEvery: 1,     attackEvery: 5, dmg: 13, cost: 0, range: 12 * GRID_SCALE, accuracy: 0.9,  flying: true, momentum: true, summon: true, family: "jet",       blurb: "fragile long-range missile strike aircraft" },
+  nod_gunship:     { label: "Apache Gunship",    role: "infantryAir", maxHp: 26,    moveEvery: 1.5,   attackEvery: 3, dmg: 4, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.85, flying: true, summon: true, family: "gunship",   blurb: "rapid cannon against infantry and aircraft" },
+  nod_dronewing:   { label: "Heavy Gunship",     role: "infantry",    maxHp: 17,    moveEvery: 2.5,   attackEvery: 2, dmg: 8, cost: 0, range: 8 * GRID_SCALE,  accuracy: 0.85, flying: true, momentum: true, summon: true, family: "gunship",   blurb: "fragile, powerful rear-facing anti-infantry guns" },
+  nod_firejet:     { label: "Tesla Jet",         role: "air",         maxHp: 7,     moveEvery: 1.5,   attackEvery: 3, dmg: 9, cost: 0, range: 4 * GRID_SCALE, accuracy: 0.95, flying: true, momentum: true, summon: true, airOnly: true, rearmSecs: 30, family: "jet", blurb: "hunts aircraft only, 30s reload at base" },
+  nod_mammoth:     { label: "Tiberium Behemoth", role: "armor",       maxHp: 96,    moveEvery: 9,  attackEvery: 9, dmg: 8, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "tank",                  blurb: "heavy armor with a slow anti-armor railgun" },
+  nod_siege:       { label: "Artillery Crawler", role: "armorAir",    maxHp: 21,    moveEvery: 10, attackEvery: 6, dmg: 21, cost: 0, range: 11 * GRID_SCALE, accuracy: 0.9,  summon: true, family: "tank",                  blurb: "fragile long-range rocket battery for armor and air" },
+  nod_warmech:     { label: "Cyborg Commando",   role: "armor",       maxHp: 36,    moveEvery: 6,  attackEvery: 3, dmg: 8, cost: 0, range: 6 * GRID_SCALE,  accuracy: 0.85, summon: true, family: "mech",                  blurb: "rapid anti-armor cannon on a light chassis" },
+  nod_titan:       { label: "Cyborg Reaper",     role: "infantry",    maxHp: 92,    moveEvery: 7,  attackEvery: 7, dmg: 4, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "mech",                  blurb: "self-repairing shield with a light autocannon" },
+  nod_tesla:       { label: "Laser Coil",        role: "infantry",    maxHp: 18,    moveEvery: 3,  attackEvery: 1, dmg: 4, cost: 0, range: 7 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "tesla",                 blurb: "rapid anti-infantry laser with weak shielding" },
+  nod_railwalker:  { label: "Obelisk Walker",    role: "armor",       maxHp: 15,    moveEvery: 5,  attackEvery: 7, dmg: 32, cost: 0, range: 14 * GRID_SCALE, accuracy: 0.92, summon: true, family: "walker",                blurb: "extreme range, thin armor, slow reload" },
+  nod_spitter:     { label: "Chem Spitters",     role: "air",         maxHp: 20,    moveEvery: 3,  attackEvery: 4, dmg: 5, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.8,  summon: true, family: "swarmling",             blurb: "fragile anti-air squad" },
+  nod_spore:       { label: "Visceroid Swarm",   role: "air",         maxHp: 10,    moveEvery: 2,  attackEvery: 4, dmg: 2, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.65, summon: true, family: "swarmling",             blurb: "expendable anti-air swarm" },
+  nod_devourer:    { label: "Tiberium Fiends",   role: "armorAir",    maxHp: 23,    moveEvery: 3,  attackEvery: 4, dmg: 5, cost: 0, range: 5 * GRID_SCALE,  accuracy: 0.75, summon: true, family: "swarmling",             blurb: "regenerating anti-armor and air pack" },
+  nod_singularity: { label: "Rift Generator",    role: "armor",       maxHp: 20,    moveEvery: 4,     attackEvery: 5, dmg: 10, cost: 0, range: 15 * GRID_SCALE, accuracy: 0.9,  flying: true, summon: true, family: "orb",       blurb: "slow floating siege platform with extreme range" },
 };
 
-export const UNIT_TYPES: UnitType[] = [
-  "gunner", "tank", "humvee", "drone", "turret",
-  "jet", "interceptor", "wraith", "gunship", "dronewing", "firejet",
-  "mammoth", "siege", "warmech", "titan",
-  "tesla", "railwalker", "spitter", "spore", "devourer", "singularity",
-  "nod_flamer", "nod_lighttank", "nod_buggy", "nod_bike", "nod_turret",
-  "nod_jet", "nod_interceptor", "nod_wraith", "nod_gunship", "nod_dronewing", "nod_firejet",
-  "nod_mammoth", "nod_siege", "nod_warmech", "nod_titan",
-  "nod_tesla", "nod_railwalker", "nod_spitter", "nod_spore", "nod_devourer", "nod_singularity",
-];
+export const UNIT_TYPES = Object.keys(UNIT_STATS) as UnitType[];
 
 // Permanent, repeatable investments — each level adds to that player's army-wide bonus.
 // (kind matches the outpost bonus pool, so they stack.) Cost escalates per level.
@@ -191,9 +195,25 @@ export const weaponOf = (kind: UnitType): WClass => WEAPON_OF[kind];
 export const isRocketWeapon = (w: WClass) => w === "rocket" || w === "mlrs" || w === "missile";
 export const firesRockets = (t: UnitType) => UNIT_STATS[t].dmg > 0 && isRocketWeapon(weaponOf(t));
 
-// Fast jets (the "jet" family) fly too quickly for guns to track — only ANTI-AIR units can target them:
-// all rocket and missile launchers, tesla coils, singularities, and base cannons.
-export const isJetUnit = (t: UnitType): boolean => (UNIT_STATS[t].family ?? t) === "jet";
+/** No unit type means a bare HQ or outpost. Light vehicles and mechs count as armor. */
+export function targetClass(t?: UnitType): TargetClass {
+  if (!t) return "armor";
+  const s = UNIT_STATS[t];
+  if (s.flying) return "air";
+  return s.family === "gunner" || s.family === "swarmling" ? "infantry" : "armor";
+}
+export function effectiveness(t: UnitType, against: TargetClass): number {
+  const s = UNIT_STATS[t];
+  if (s.airOnly && against !== "air") return 0;
+  return MATCHUPS[s.role][against];
+}
+export const canTargetAir = (t: UnitType) => effectiveness(t, "air") > 0;
+export const isSpecialist = (t: UnitType) => {
+  const role = UNIT_STATS[t].role;
+  return role === "armorAir" || role === "infantryAir";
+};
+export const roleName = (t: UnitType) => ROLE_NAMES[UNIT_STATS[t].role];
+
 // Jets take up airspace: every fixed-wing flyer steers to keep at least one wingspan clear of every
 // other jet, friend or foe (in fine cells — roughly the width of the rendered jet sprite).
 export const JET_WINGSPAN = 3 * GRID_SCALE;
@@ -212,11 +232,6 @@ export const footprintOf = (t: UnitType, scale = 1): number =>
   Math.min(6, (FOOT_TYPE[t] ?? FOOT_FAMILY[UNIT_STATS[t].family ?? t] ?? 1) * scale * scale);
 /** 0 = ground, 1 = hovering air, -1 = no footprint (fast jets: wingspan steering instead). */
 export const occLayerOf = (t: UnitType): number => (UNIT_STATS[t].momentum ? -1 : UNIT_STATS[t].flying ? 1 : 0);
-export const canTargetAir = (t: UnitType): boolean => {
-  const f = UNIT_STATS[t].family ?? t;
-  return f === "jet" || f === "tesla" || f === "orb" || t === "baseturret" || firesRockets(t);
-};
-
 export const TRAINABLE: UnitType[] = UNIT_TYPES.filter((t) => !UNIT_STATS[t].building && !UNIT_STATS[t].summon);
 export const BUILDINGS: UnitType[] = UNIT_TYPES.filter((t) => UNIT_STATS[t].building);
 

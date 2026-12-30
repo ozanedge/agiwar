@@ -3,7 +3,7 @@ import {build as vite} from 'vite';
 import {existsSync} from 'node:fs';
 import {mkdir,readFile,readdir,writeFile,cp} from 'node:fs/promises';
 import {gzipSync} from 'node:zlib';
-const release = 'v15';
+const release = 'v16';
 const page = async path => (await readFile(path,'utf8')).replaceAll('{{release}}',release);
 const files = {};
 await vite({root:'apps/web',logLevel:'error',build:{emptyOutDir:true}});

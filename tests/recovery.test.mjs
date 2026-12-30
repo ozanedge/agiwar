@@ -113,6 +113,21 @@ test('a solo reload restores a playable army and the same map from a compact che
   assert.ok(next.tick>prior.tick);
   assert.ok(next.units.some(u=>prior.units.some(v=>v.id===u.id && (u.x!==v.x || u.y!==v.y))));
 
+  const v2=structuredClone(data);
+  v2.version=2;
+  const siegeId=v2.game.nextUnitId++;
+  v2.game.units.push({...v2.game.units.find(u=>u.owner===0),unit:"siege",id:siegeId,
+    maxHp:460,hp:230,disabledUntil:10000});
+  const siegeStats=events=>{
+    const u=events.find(m=>m.type==="state").units.find(u=>u.id===siegeId);
+    return [u.hp,u.maxHp];
+  };
+  const restored=open(JSON.stringify(v2));
+  assert.deepEqual(siegeStats(restored.events),[27,54]);
+  await restored.run(5);
+  const resaved=restored.events.findLast(m=>m.type==="checkpoint").value;
+  assert.deepEqual(siegeStats(open(resaved).events),[27,54]);
+
   // Existing saves keep their damage and repair progress, without
   // quartering health again on the next reload.
   data.version=1;
@@ -127,7 +142,7 @@ test('a solo reload restores a playable army and the same map from a compact che
   await migrated.run(5);
   const updated=migrated.events.findLast(m=>m.type==="checkpoint").value;
   const checkpoint=JSON.parse(updated);
-  assert.equal(checkpoint.version,2);
+  assert.equal(checkpoint.version,3);
   assert.equal(checkpoint.game.units.find(u=>u.id===id)._landHp,13);
   assert.equal(findPlane(open(updated).events).maxHp,65);
 });
