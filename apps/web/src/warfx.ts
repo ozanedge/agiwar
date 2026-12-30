@@ -1,6 +1,6 @@
 import {burst,round} from "./ordnance";
 import {drawRaid,preloadBomber,altitude} from "./airraid";
-import {bridge,edges,hq,type Flight,type Order,type Point} from "../../../shared/front";
+import {bridge,hq,type Flight,type Order,type Point} from "../../../shared/front";
 import {elevationAt} from "../../../shared/terrain";
 import type {StateMsg} from "../../../shared/types";
 import {UNIT_STATS} from "../../../shared/units";
@@ -39,34 +39,22 @@ export function recordImpact(s:StateMsg,markers:Mark[],previousTick:number){
   if(markers.length>440)markers.splice(0,markers.length-440);
 }
 type Project=(p:Point)=>[number,number];
-export function connections(ctx:CanvasRenderingContext2D,s:StateMsg,project:Project,order:Order|null,overview:boolean){
+export function drawOrders(ctx:CanvasRenderingContext2D,s:StateMsg,project:Project,order:Order|null,overview:boolean){
+  if(!order)return;
   ctx.save();
   ctx.lineCap="round";
-  const get=(i:number)=>i>=0?s.outposts[i]:{...hq(-1-i),owner:-1-i,linked:true};
-  for(const pair of edges(s.front.bridges)){
-    const [a,b]=pair.map(get);
-    const live=a.owner>=0&&a.owner===b.owner&&a.linked&&b.linked;
-    if(!overview&&!live)continue;
-    ctx.beginPath();ctx.moveTo(...project(a));ctx.lineTo(...project(b));
-    ctx.strokeStyle=live?color(a.owner,s.you):"#a6c9dc";
-    ctx.lineWidth=live?2.5:1;
-    ctx.globalAlpha=live?(overview?.9:.22):.4;
-    ctx.setLineDash(live?[]:[3,4]);ctx.stroke();
-  }
-  if(order){
-    const path=(points:Point[],ink:string)=>{
-      const a=project(hq(s.you));
-      ctx.globalAlpha=overview?.96:.52;
-      ctx.setLineDash([7,5]);ctx.lineDashOffset=-s.tick%12;
-      ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...a);
-      for(const p of points)ctx.lineTo(...project(p));
-      ctx.strokeStyle=ink;ctx.stroke();ctx.setLineDash([]);
-      const [x,y]=project(points[points.length-1]);
-      ctx.beginPath();ctx.arc(x,y,overview?16:22,0,Math.PI*2);ctx.stroke();
-    };
-    path(order.route,"#f0efff");
-    if(order.decoy)path([order.decoy],"#cda2ff");
-  }
+  const path=(points:Point[],ink:string)=>{
+    const a=project(hq(s.you));
+    ctx.globalAlpha=overview?.96:.52;
+    ctx.setLineDash([7,5]);ctx.lineDashOffset=-s.tick%12;
+    ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...a);
+    for(const p of points)ctx.lineTo(...project(p));
+    ctx.strokeStyle=ink;ctx.stroke();ctx.setLineDash([]);
+    const [x,y]=project(points[points.length-1]);
+    ctx.beginPath();ctx.arc(x,y,overview?16:22,0,Math.PI*2);ctx.stroke();
+  };
+  path(order.route,"#f0efff");
+  if(order.decoy)path([order.decoy],"#cda2ff");
   ctx.restore();
 }
 
@@ -138,7 +126,7 @@ export function warFX(stage:HTMLElement){
       c.restore();
       if(down){c.fillStyle=red;c.textAlign="center";c.font="bold 13px monospace";c.fillText("REPAIR "+Math.ceil(down/10)+"s",x,y-32*z);}
     }
-    connections(c,s,project,order,false);
+    drawOrders(c,s,project,order,false);
     for(const a of marks){
       const t=time-a.tick*.1;
       if(t<0||t>3.5||(!tactical&&a.tacticalOnly))continue;

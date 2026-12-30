@@ -1,8 +1,8 @@
 import {raidCamera} from "./airraid";
-import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
-import {color,connections,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
+import {color,drawOrders,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
 import "./operations.css";
 
 const $=(id:string)=>document.getElementById(id)!;
@@ -63,6 +63,21 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     }
     seed=s.seed;
   }
+  function drawSupplyLines(c:CanvasRenderingContext2D,s:StateMsg){
+    const endpoint=(i:number)=>i>=0?s.outposts[i]:{...hq(-1-i),owner:-1-i,linked:true};
+    c.save();
+    c.lineCap="round";
+    for(const [from,to] of edges(s.front.bridges)){
+      const a=endpoint(from),b=endpoint(to);
+      const live=a.owner>=0&&a.owner===b.owner&&a.linked&&b.linked;
+      c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);
+      c.strokeStyle=live?color(a.owner,s.you):"#a6c9dc";
+      c.lineWidth=live?2.5:1;
+      c.globalAlpha=live?.9:.4;
+      c.setLineDash(live?[]:[3,4]);c.stroke();
+    }
+    c.restore();
+  }
   function drawMap(s:StateMsg,canvas:HTMLCanvasElement,large:boolean){
     const c=canvas.getContext("2d")!;
     c.setTransform(canvas.width/520,0,0,canvas.height/800,0,0);
@@ -71,7 +86,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     c.beginPath();
     for(let i=0;i<=800;i+=65){c.moveTo(0,i);c.lineTo(520,i);c.moveTo(i,0);c.lineTo(i,800);}
     c.stroke();
-    connections(c,s,p=>[p.x,p.y],preview??s.front.command.order,true);
+    if(large)drawSupplyLines(c,s);
+    drawOrders(c,s,p=>[p.x,p.y],preview??s.front.command.order,true);
     for(const a of s.outposts){
       c.fillStyle=color(a.owner,s.you);
       c.fillRect(a.x-11,a.y-11,22,22);

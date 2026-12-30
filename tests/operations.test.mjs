@@ -10,8 +10,6 @@ test("operations controls issue real commands and the timeline seeks recorded st
   const {draft,operations,depots,newFront,plan}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
   const ids=new Map(),noop=()=>{},get=id=>ids.get(id);
   let draws=0;
-  const ctx=new Proxy({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),createRadialGradient:()=>({addColorStop:noop}),createLinearGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
-     {get:(t,k)=>t[k]??noop});
   class Element{
     children=[];value="";style={};textContent="";classList={toggle:noop};matches=new Map();
     set id(id){this.name=id;ids.set(id,this);}
@@ -26,7 +24,15 @@ test("operations controls issue real commands and the timeline seeks recorded st
     showModal(){this.open=true;} close(){this.open=false;}
     querySelector(key){if(!this.matches.has(key))this.matches.set(key,new Element());return this.matches.get(key);}
     querySelectorAll(){return this.children;}
-    getContext(){return ctx;}
+    strokes=new Set();
+    getContext(){
+      return this.context??=new Proxy({
+        createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+        createRadialGradient:()=>({addColorStop:noop}),
+        createLinearGradient:()=>({addColorStop:noop}),
+        stroke:()=>{this.strokes.add(this.context.strokeStyle);draws++;}
+      },{get:(t,k)=>t[k]??noop});
+    }
   }
   for(const id of ["title","stage","order-input","endscreen","controls","left","right"])new Element().id=id;
   Object.assign(get("stage"),{clientWidth:750,clientHeight:500});
@@ -49,7 +55,19 @@ test("operations controls issue real commands and the timeline seeks recorded st
     assert.equal((await draft(s,"Protect HQ",invalid)).text,"Defend HQ");
     ctrl.receive(structuredClone(s));
     assert.match(get("control-score").textContent,/HQ 1%.*0\/8 linked/);
+    // Connect both armies to HQ and keep the remaining roads inactive.
+    Object.assign(posts[0],{owner:1,linked:true});
+    Object.assign(posts[6],{owner:0,linked:true});
+    ctrl.receive(structuredClone(s));
+    ctrl.frame(40,false);
+    const field=get("stage").children.find(el=>el.className==="war-effects");
     get("ops-open").click();
+    for(const ink of ["#43ffcf","#ff645f","#a6c9dc"]){
+      assert.ok(get("atlas").strokes.has(ink),"Operations shows supply lines");
+      assert.ok(!get("overview").strokes.has(ink),"minimap omits supply lines");
+      assert.ok(!field.strokes.has(ink),"battlefield omits supply lines");
+    }
+    for(const ink of ["#f0efff","#cda2ff"])assert.ok(field.strokes.has(ink),"orders and feints remain visible");
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
     get("places").children[1].click();
