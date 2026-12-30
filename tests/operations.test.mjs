@@ -59,15 +59,16 @@ test("operations controls issue real commands and the timeline seeks recorded st
     Object.assign(posts[0],{owner:1,linked:true});
     Object.assign(posts[6],{owner:0,linked:true});
     ctrl.receive(structuredClone(s));
+    ctrl.frame(0,true);
     ctrl.frame(40,false);
     const field=get("stage").children.find(el=>el.className==="war-effects");
     get("ops-open").click();
-    for(const ink of ["#43ffcf","#ff645f","#a6c9dc"]){
-      assert.ok(get("atlas").strokes.has(ink),"Operations shows supply lines");
-      assert.ok(!get("overview").strokes.has(ink),"minimap omits supply lines");
-      assert.ok(!field.strokes.has(ink),"battlefield omits supply lines");
+    // Supply links, the planned advance and the diversion belong only on the full map.
+    for(const ink of ["#43ffcf","#ff645f","#a6c9dc","#f0efff","#cda2ff"]){
+      assert.ok(get("atlas").strokes.has(ink),"Operations shows route "+ink);
+      assert.ok(!get("overview").strokes.has(ink),"minimap omits route "+ink);
+      assert.ok(!field.strokes.has(ink),"battlefield omits route "+ink);
     }
-    for(const ink of ["#f0efff","#cda2ff"])assert.ok(field.strokes.has(ink),"orders and feints remain visible");
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
     get("places").children[1].click();

@@ -10,7 +10,7 @@ A connected bridgehead or nearby ground force lets you spend 110 credits to demo
 
 ## Direct your generals
 
-Type an order to preview the route, then press Enter to send it. White dashes show the main advance and violet marks a diversion. Try these orders.
+Type an order to preview it, then press Enter to send it. Open **Operations** to see supply lines and routes. White dashes show the main advance and violet dashes show a diversion. Try these orders.
 
 - Distract east, then flank west with tanks and attack HQ
 - Secure west factory then take east radar then attack HQ

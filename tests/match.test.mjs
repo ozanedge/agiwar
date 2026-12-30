@@ -35,7 +35,10 @@ test('same-origin browser forms work even when the browser redacts the origin',a
   assert.equal((await visit('/','password=invalid','','null')).status,403);
 });
 test('invite gate protects client, engine, matches and assets',async()=>{
-  assert.match(await (await visit('/')).text(),/Play a friend/);
+  const invite=await (await visit('/')).text();
+  assert.match(invite,/Play a friend/);
+  const release=invite.match(/<title>AGIWAR (v[0-9]+)/)?.[1];
+  assert.ok(release && invite.includes('<span>'+release+'</span>'));
   assert.equal((await visit('/','password=wrong')).status,401);
   assert.equal((await visit('/','password=wrong','','https://unrelated.test')).status,403);
   assert.equal((await visit('/play')).status,303);
@@ -47,6 +50,8 @@ test('invite gate protects client, engine, matches and assets',async()=>{
     assert.equal((await visit(path,null,c)).status,200);
   }
   const html=await (await visit('/play?solo',null,c)).text();
+  assert.ok(html.includes('<title>AGIWAR '+release+' '));
+  assert.ok(html.includes('· '+release+'</small>'));
   for(const a of html.matchAll(/"(\/assets\/[^"]+)"/g)) {
     assert.equal((await visit(a[1])).status,401);
     assert.equal((await visit(a[1],null,c)).status,200);

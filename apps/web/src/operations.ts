@@ -2,7 +2,7 @@ import {raidCamera} from "./airraid";
 import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
-import {color,drawOrders,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
+import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
 import "./operations.css";
 
 const $=(id:string)=>document.getElementById(id)!;
@@ -31,7 +31,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>White dashes show the main route. Purple marks the diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -78,6 +78,23 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     }
     c.restore();
   }
+  function drawOrders(c:CanvasRenderingContext2D,s:StateMsg,order:Order|null){
+    if(!order)return;
+    const home=hq(s.you);
+    c.save();
+    c.lineCap="round";c.lineWidth=2;c.globalAlpha=.96;
+    const path=(points:Point[],ink:string)=>{
+      c.strokeStyle=ink;c.setLineDash([7,5]);c.lineDashOffset=-s.tick%12;
+      c.beginPath();c.moveTo(home.x,home.y);
+      for(const p of points)c.lineTo(p.x,p.y);
+      c.stroke();c.setLineDash([]);
+      const {x,y}=points[points.length-1];
+      c.beginPath();c.arc(x,y,16,0,Math.PI*2);c.stroke();
+    };
+    path(order.route,"#f0efff");
+    if(order.decoy)path([order.decoy],"#cda2ff");
+    c.restore();
+  }
   function drawMap(s:StateMsg,canvas:HTMLCanvasElement,large:boolean){
     const c=canvas.getContext("2d")!;
     c.setTransform(canvas.width/520,0,0,canvas.height/800,0,0);
@@ -86,8 +103,10 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     c.beginPath();
     for(let i=0;i<=800;i+=65){c.moveTo(0,i);c.lineTo(520,i);c.moveTo(i,0);c.lineTo(i,800);}
     c.stroke();
-    if(large)drawSupplyLines(c,s);
-    drawOrders(c,s,p=>[p.x,p.y],preview??s.front.command.order,true);
+    if(large){
+      drawSupplyLines(c,s);
+      drawOrders(c,s,preview??s.front.command.order);
+    }
     for(const a of s.outposts){
       c.fillStyle=color(a.owner,s.you);
       c.fillRect(a.x-11,a.y-11,22,22);
@@ -351,7 +370,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       }
     }
     const c=camera();
-    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,subtick);
+    fx(ms,state,c.x,c.y,c.zoom,marks,tactical,subtick);
   }
   return {frame,receive,results,choose,notice:(text:string)=>{pendingRaid=false;if(dialog.open)$("op-result").textContent=text;}};
 }
