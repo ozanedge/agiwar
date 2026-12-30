@@ -411,12 +411,12 @@ function renderCards(inv: number[]) {
   invGrid.replaceChildren();
   ARTIFACTS.forEach((a, i) => {
     const have = inv[i] ?? 0, used = usedOf(i), avail = have - used;
-    const el = document.createElement("div");
+    const el = document.createElement("button");
     el.className = "art" + (used ? " sel" : "") + (have === 0 ? " empty" : "");
-    el.innerHTML = `<div class="art-img" style="background:radial-gradient(circle at 50% 38%, ${hexCss(a.color)}33, #070c12 76%)">`
+    el.innerHTML = `<span class="art-img" style="background:radial-gradient(circle at 50% 38%, ${hexCss(a.color)}33, #070c12 76%)">`
       + `<span class="ico" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</span>`
-      + `<span class="ct">${avail}</span></div>`
-      + `<div class="meta"><span class="nm">${a.name}</span><span class="tg">${a.tag}</span></div>`;
+      + `<span class="ct">${avail}</span></span>`
+      + `<span class="meta"><span class="nm">${a.name}</span><span class="tg">${a.tag}</span></span>`;
     el.onclick = () => clickArt(i, inv);
     invGrid.appendChild(el);
   });
@@ -1265,13 +1265,13 @@ let upgradesBuilt = false;
 function syncInvest(s: StateMsg) {
   if (!upgradesBuilt) {
     for (const inv of INVESTMENTS) {
-      const row = document.createElement("div");
+      const row = document.createElement("button");
       row.className = "up";
       row.id = `up-row-${inv.kind}`;
       row.title = "Click to queue — all other spending pauses while we save up. Click again to cancel.";
       row.innerHTML =
         `<span class="ico">${upIconSVG(inv.kind)}</span>` +
-        `<span class="nm">${inv.label}<small id="up-eff-${inv.kind}">${inv.effect}</small></span>` +
+        `<span class="nm"><span>${inv.label}</span><small id="up-eff-${inv.kind}">${inv.effect}</small></span>` +
         `<span class="meter" id="up-m-${inv.kind}">${Array.from({ length: UP_PIPS }, () => "<i></i>").join("")}</span>` +
         `<span class="lv" id="up-lv-${inv.kind}"></span>` +
         `<span class="upq" id="up-q-${inv.kind}"></span>`;
@@ -2626,7 +2626,7 @@ function buildCommanders() {
   orders.className = "orders";
   orders.innerHTML =
     `<div class="ordhd">ORDERS <button id="draft-order" title="Suggest a plan based on your text and the visible battlefield">Draft plan</button></div>` +
-    `<textarea id="order-input" placeholder="Try “Distract east, then flank west with tanks and attack HQ” (Enter to send)"></textarea>` +
+    `<textarea id="order-input" aria-label="Order for your generals" placeholder="Try “Distract east, then flank west with tanks and attack HQ” (Enter to send)"></textarea>` +
     `<button class="send" id="order-send">Relay order</button>`;
   controlsEl.appendChild(orders);
   setupDraft(()=>latestState,showNotice);
@@ -2683,7 +2683,7 @@ setInterval(() => { if (latestCamps.length) syncCommanders(); }, 250); // live c
 const NS = "http://www.w3.org/2000/svg";
 const sankeyEl = document.getElementById("sankey") as unknown as SVGSVGElement;
 const HEXCSS: Record<DoctrineId, string> = { aggressive: "#ff5d73", recon: "#5ab0ff", defensive: "#2fe0bd", builder: "#ffb547" };
-const S_TOP = 38; // room for the income label + a gap before the bars
+const S_TOP = 22; // room for the income label + a gap before the bars
 let S_HC = 600; // usable chart height; recomputed from the panel each render
 let sankeyPxPerPct = 3; // px of band height per 1% of budget (for drag mapping)
 // two kinds of drag: a camp's budget share, or a unit's weight within a camp
@@ -2714,7 +2714,10 @@ function renderSankey() {
   const campSum = camps.reduce((a, c) => a + budgetOf(c), 0);
   const turretPct = dragBudgetId === "turret" ? dragBudgetPct : latestTurretBudget;
   const savings = Math.max(0, 100 - campSum - turretPct);
-  const incX = 4, incW = 14, campX = 74, campW = 18, unitX = 196, unitW = 18, GAP = 7;
+  // Leave the right column room for the unit name and production share.
+  const width = Math.max(204, sankeyEl.clientWidth);
+  const incX = 2, incW = 9, campX = Math.round(width*.28), campW = 12;
+  const unitX = Math.max(85, width-139), unitW = 11, GAP = 5;
 
   mk("rect", { x: incX, y: S_TOP, width: incW, height: S_HC, rx: 2, fill: "#cdd6e0" }, sankeyEl);
   mk("text", { x: incX, y: 13, "font-size": 10 }, sankeyEl).textContent = `Income +${latestState.incomePerSec}/s`; // pinned near the top, clear of the bars
@@ -2737,7 +2740,7 @@ function renderSankey() {
     const on = b.pct > 0.5;
     mk("path", { d: ribbon(incX + incW, y, y + h, campX, y, y + h), fill: b.col, "fill-opacity": on ? 0.26 : 0.08 }, sankeyEl);
     mk("rect", { x: campX, y, width: campW, height: h, rx: 2, fill: b.col, "fill-opacity": on ? 0.92 : 0.34 }, sankeyEl); // read-only (advisor sets it)
-    mk("text", { x: 20, y: y + h / 2 + 3.5, "font-size": 10, "fill-opacity": on ? 1 : 0.6 }, sankeyEl).textContent = b.label;
+    mk("text", { x: 14, y: y + h / 2 + 3.5, "font-size": 10, "fill-opacity": on ? 1 : 0.6 }, sankeyEl).textContent = b.label;
 
     if (b.camp) {
       // split this camp band across unit types — sub-bands sum to the band height (fit)
@@ -2750,7 +2753,7 @@ function renderSankey() {
         const onu = w > 0;
         mk("path", { d: ribbon(campX + campW, ySeg, ySeg + segH, unitX, ySeg, ySeg + segH), fill: b.col, "fill-opacity": onu ? 0.2 : 0.07 }, sankeyEl);
         mk("rect", { x: unitX, y: ySeg, width: unitW, height: segH, rx: 2, fill: b.col, "fill-opacity": onu ? 0.95 : 0.34 }, sankeyEl);
-        if (segH > 9) mk("text", { x: unitX + unitW + 5, y: ySeg + segH / 2 + 3.5, "font-size": 10, "fill-opacity": onu ? 1 : 0.55 }, sankeyEl).textContent =
+        if (segH > 11) mk("text", { x: unitX + unitW + 4, y: ySeg + segH / 2 + 3.5, "font-size": 10, "fill-opacity": onu ? 1 : 0.55 }, sankeyEl).textContent =
           `${UNIT_STATS[u].label.replace(" Infantry", "")} ${Math.round((W > 0 ? w / W : 0) * 100)}%`;
         ySeg += segH;
       }
@@ -2829,12 +2832,22 @@ const ops=operations(stage,sendCmd,
       render(s);spawnShots(s);spawnUfx(s);
     }catch(error){graphicsFailure(error,2);}
   });
-// The replay layout fills the viewport and changes the size of the battlefield.
-new ResizeObserver(()=>{
-  if(!contextLost&&stage.clientWidth&&stage.clientHeight)app.resize();
-}).observe(stage);
-let effectsInterrupted=false;
 const dock=commandDock(renderSankey);
+// Keep the same point under the center of the map when entering/leaving
+// immersive view, switching layouts or scrubbing a fullscreen replay.
+app.resize();
+let viewWidth=app.screen.width,viewHeight=app.screen.height;
+new ResizeObserver(()=>{
+  if(contextLost||!stage.clientWidth||!stage.clientHeight)return;
+  app.resize();
+  if(latestState){
+    world.x+=(app.screen.width-viewWidth)/2;
+    world.y+=(app.screen.height-viewHeight)/2;
+  }
+  viewWidth=app.screen.width;viewHeight=app.screen.height;
+}).observe(stage);
+new ResizeObserver(()=>{if(!dragId())renderSankey();}).observe(sankeyEl);
+let effectsInterrupted=false;
 connect();
 startFrames(time=>{
   try { ops.frame(time,!tactical.canvas.hidden); effectsInterrupted=false; }

@@ -10,10 +10,10 @@ A connected bridgehead or nearby ground force lets you spend 110 credits to demo
 
 ## Battlefield controls
 
-- Use **Orders** (O), **Budget** (B) or **Artifacts** (A) to open a drawer. Select it again, click the battlefield or press Escape to close it. The commander's portrait opens Operations (M).
+- Budget and upgrades stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
 - Press **I** to hide the controls for an immersive view. Press I or Escape to restore them. The battle keeps running while the controls are hidden. Press C to follow the action automatically.
 - A cyan beacon marks a friendly unit and red marks an enemy. Damaged units show health bars. Hover over or pin a unit to inspect it at full health.
-- The terrain uses the same seeded elevation and crossing coordinates as the simulation. New terrain materials, structure and portrait sprites are bundled in the invite-protected WebP atlases. The art and weather effects are visual only.
+- Wide grass fields and sandbars cover the valley floor. The renderer and movement grid share the same seeded elevation and crossing coordinates. New terrain materials, structure and portrait sprites are bundled in the invite-protected WebP atlases. The art and weather effects are visual only.
 
 ## Direct your generals
 

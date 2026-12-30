@@ -1,6 +1,6 @@
 // Single source of truth for terrain. Deterministic from (seed, grid size), so the
 // server (movement/placement passability) and the client (rendering) always agree.
-import { BRIDGES, RIVER } from "./front.js";
+import { BRIDGES, RIVER, ROWS } from "./front.js";
 import { GRID_SCALE } from "./units.js";
 export type TerrainKind = "water" | "sand" | "grass" | "highland" | "rock";
 
@@ -55,41 +55,43 @@ export function baseSpots(W: number, H: number) {
   return [{ x: W >> 1, y: H - 5 * GRID_SCALE }, { x: W >> 1, y: 5 * GRID_SCALE }];
 }
 
-/** Continuous terrain height at a cell (no cliff/kind logic). The single source of the landscape:
- *  rolling continent + aggressive ridged mountain RANGES + medium-frequency roughness for variety,
- *  with a flattened, blended plateau around each base so spawns and a march lane stay clear. */
+function smooth(edge0:number, edge1:number, value:number) {
+  const t = Math.min(1, Math.max(0, (value-edge0)/(edge1-edge0)));
+  return t*t*(3-2*t);
+}
+
+/** The renderer, movement grid and line of sight share this height field. */
 export function heightAt(gx: number, gy: number, seed: number, W: number, H: number): number {
-  // The river valley is shared by both renderers and the path finder.
-  // Its raised approaches keep all eight objectives reachable on every seed.
   const bank=Math.abs(gy-RIVER);
   const road=Math.min(Math.abs(gx-BRIDGES[0]),Math.abs(gx-BRIDGES[1]),Math.abs(gx-BRIDGES[2]));
   if(bank<=12)return road<=12?.425:.28;
-  const lateral=Math.min(Math.abs(gy-144),Math.abs(gy-312),Math.abs(gy-486),Math.abs(gy-654));
-  const avenue=Math.min(road, gx>=130&&gx<=395?lateral:Infinity);
-  const lane=Math.min(avenue,bank-12);
-  if(lane<=13&&gy>=110&&gy<=690)return .425;
-  let h = fbm(gx / NOISE_SCALE, gy / NOISE_SCALE, seed); // rolling continent (water ↔ land)
-  // mountain ranges: ridged spine gated by a low-frequency belt mask → tall, coherent chains
-  // mountain ranges: rarer (higher belt threshold) and lower (smaller gain + cap) so most of the
-  // field stays traversable — ranges are an accent, not a maze.
-  const belt = Math.max(0, fbm(gx / (NOISE_SCALE * 2.6), gy / (NOISE_SCALE * 2.6), seed + 4096) - 0.56) * 2.2;
-  const spine = ridgeNoise(gx / (NOISE_SCALE * 1.0), gy / (NOISE_SCALE * 1.0), seed + 313);
-  h += Math.min(0.72, belt * spine); // fewer, lower ranges (less impassable terrain)
-  // medium-frequency roughness everywhere → hills, dips, knolls (variability). Gentler now so local
-  // slopes rarely steepen into impassable cliffs.
-  h += (fbm(gx / (NOISE_SCALE * 0.42), gy / (NOISE_SCALE * 0.42), seed + 71) - 0.5) * 0.24;
-  // base region: a flat home plateau on HIGH GROUND (commanding position), blended out over a wide
-  // apron to natural terrain so the descent never steepens into a cliff ring that would trap the base.
-  const PLATEAU = 0.78; // highland (passable, well above the high-ground bonus threshold)
-  const innerR = 11 * GRID_SCALE, outerR = 32 * GRID_SCALE;
-  for (const b of baseSpots(W, H)) {
-    const d = cheb(gx, gy, b.x, b.y);
-    if (d < innerR) return PLATEAU; // flat, passable, elevated home
-    if (d < outerR) { const t = (d - innerR) / (outerR - innerR); return h * t + PLATEAU * (1 - t); }
+
+  // Low, continuous fields span entire formations. Sandbars widen and narrow
+  // along the river, with a level approach at each bridge and at the ford.
+  const x=gx/NOISE_SCALE, y=gy/NOISE_SCALE;
+  const field=vnoise(x*1.08,y*.91,seed+211);
+  const drift=vnoise(x*2.65,y*2.15,seed+71);
+  const floodplain=(1-smooth(17,46,bank))*smooth(11,30,road);
+  const plain=Math.max(.362,.422+.213*(field-.5)+.064*(drift-.5)-.107*floodplain);
+  const meadow=.425+(plain-.425)*smooth(12,32,bank+Math.max(0,road-13));
+
+  // Keep the routes from HQ to the ford and between objectives gently graded.
+  // Hills mostly flank the playable valley, with smaller rises between lanes.
+  const lateral=Math.min(Math.abs(gy-ROWS[0]),Math.abs(gy-ROWS[1]),Math.abs(gy-ROWS[2]),Math.abs(gy-ROWS[3]));
+  const avenue=Math.min(road, Math.max(lateral,BRIDGES[0]-gx,gx-BRIDGES[1]));
+  const relief=smooth(20,93,Math.min(avenue,bank-6));
+  let h=meadow;
+  if(relief>0){
+    const belt=Math.max(0,fbm(x/2.6,y/2.6,seed+4096)-.56)*2.2;
+    const ridge=belt>0?Math.min(.64,belt*ridgeNoise(x,y,seed+313)):0;
+    const hills=.46+.88*(fbm(x,y,seed)-.46)+ridge;
+    h+=(hills-meadow)*relief;
   }
-  const edge=Math.max(lane,110-gy,gy-690);
-  if(edge<56){const t=Math.max(0,(edge-13)/43);h=.425+(h-.425)*t;}
-  return h;
+
+  // The two home plateaus retain their high-ground bonus. Blend the
+  // approaches on every side so a column can drive off the plateau.
+  const d=cheb(gx,gy,W>>1,gy<H/2?5*GRID_SCALE:H-5*GRID_SCALE);
+  return d<32*GRID_SCALE ? .78+(h-.78)*smooth(10*GRID_SCALE,32*GRID_SCALE,d) : h;
 }
 
 export function kindOf(h: number): TerrainKind {

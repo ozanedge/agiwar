@@ -289,14 +289,14 @@
         <button data-opens="left" accesskey="b" title="Budget and upgrades (B)"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16v-5h3v5m3 0V4h3v12m3 0V8h3v8"/></svg>Budget</button>
         <button data-opens="right" accesskey="a" title="Artifacts and forge (A)"><svg viewBox="0 0 24 24"><path d="m12 2 9 9-9 11-9-11zM3 11h18M12 2l-3 9 3 11 3-11z"/></svg>Artifacts</button>
       </nav>
-      <div id="left" hidden>
+      <div id="left" role="region" tabindex="-1" hidden>
         <div id="econ">⛃ —</div>
         <div class="lscroll">
           <h4>Budget flow</h4>
           <svg id="sankey"></svg>
-          <div class="sub">set live by your Investment Advisor</div>
+          <div class="sub">Managed by your advisor</div>
           <h4 style="margin-top: 10px">Upgrades</h4>
-          <div class="sub">click to queue — other spending pauses while you save</div>
+          <div class="sub">Queue an upgrade to pause other spending.</div>
           <div id="invest"></div>
         </div>
         <button id="mboost">🍱 Send meals &amp; entertainment to units</button>
@@ -306,8 +306,8 @@
         <div id="readout" class="panel-overlay">hover a unit to inspect it</div>
         <div id="endscreen"></div>
       </div>
-      <div id="controls" hidden></div>
-      <div id="right" hidden>
+      <div id="controls" role="region" hidden></div>
+      <div id="right" role="region" tabindex="-1" hidden>
         <h4>Artifacts</h4>
         <div id="inv-grid"></div>
         <h4 style="margin-top:4px">Forge Ultimate</h4>
