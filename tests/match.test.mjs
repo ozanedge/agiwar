@@ -35,18 +35,23 @@ test('same-origin browser forms work even when the browser redacts the origin',a
   assert.equal((await visit('/','password=invalid','','null')).status,403);
 });
 test('invite gate protects client, engine, matches and assets',async()=>{
-  assert.match(await (await visit('/')).text(),/Play a friend/);
+  const invite=await (await visit('/')).text();
+  assert.match(invite,/Play a friend/);
+  const release=invite.match(/<title>AGIWAR (v[0-9]+)/)?.[1];
+  assert.ok(release && invite.includes('<span>'+release+'</span>'));
   assert.equal((await visit('/','password=wrong')).status,401);
   assert.equal((await visit('/','password=wrong','','https://unrelated.test')).status,403);
   assert.equal((await visit('/play')).status,303);
   assert.equal((await visit('/join','{}')).status,401);
   const c=await login('solo');
-  for(const path of ['/battle.js','/units/tank.json','/units/tank-0.webp']) {
+  for(const path of ['/battle.js','/units/tank.json','/units/tank-0.webp','/units/strike.webp']) {
     assert.equal((await visit(path)).status,401);
     assert.equal((await visit(path,null,c+'1')).status,401);
     assert.equal((await visit(path,null,c)).status,200);
   }
   const html=await (await visit('/play?solo',null,c)).text();
+  assert.ok(html.includes('<title>AGIWAR '+release+' '));
+  assert.ok(html.includes('· '+release+'</small>'));
   for(const a of html.matchAll(/"(\/assets\/[^"]+)"/g)) {
     assert.equal((await visit(a[1])).status,401);
     assert.equal((await visit(a[1],null,c)).status,200);
@@ -78,7 +83,7 @@ test('separate browsers pair once, replay identical orders and reach the same ba
   await a('sync',order);
   await a('sync',order);
   await b('sync',{batch:[{type:'chooseArmyDoctrine',id:'balanced',faction:'openai'}],nonce:uuid()});
-  await b('sync',{batch:[{type:'command',text:'build tanks'}],nonce:uuid()});
+  await b('sync',{batch:[{type:'commander',name:'Reyes'},{type:'front',action:'strike',index:6},{type:'command',text:'Distract east, then flank west with tanks and attack HQ'}],nonce:uuid()});
   const {orders}=await a('sync',{heartbeat:true});
   assert.deepEqual(orders,(await b('sync')).orders);
   assert.deepEqual(orders.map(o=>o.player),[0,1,1]);
@@ -92,7 +97,7 @@ test('separate browsers pair once, replay identical orders and reach the same ba
     assert.ok(g.room.started && g.room.game.tick>280);
     assert.equal(log.find(m=>m.type==='state').you,info.player);
     assert.ok(log.find(m=>m.type==='doctrineOffer'));
-    states.push(JSON.stringify([g.room.game.units,g.room.game.players,g.room.game.bases]));
+    states.push(JSON.stringify([g.room.game.units,g.room.game.players,g.room.game.bases,g.room.game.front,g.room.game.outposts]));
   }
   assert.ok(states[0]===states[1]);
   await a('leave');

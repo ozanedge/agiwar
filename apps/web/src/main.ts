@@ -1,3 +1,6 @@
+import { WEAPONS, weaponOf, duration, type WClass, type Weapon } from "./weapons";
+import {setupDraft} from "./staff";
+import {operations} from "./operations";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
@@ -110,7 +113,11 @@ const fogScene = new Container(); // composites fogRT each frame (tinted fill, b
 const fogSprite = new Sprite(); // the fog overlay, drawn directly over the terrain
 let visRT: RenderTexture | null = null, expRT: RenderTexture | null = null, fogRT: RenderTexture | null = null;
 let fogOX = 0, fogOY = 0;
-world.addChild(terrainBright, fx.ground, fogSprite, entityLayer, fx.smoke, fxLayer, fx.fire, fx.glow, ufxG); // scorch sits under the fog so it dims with it
+// Shade terrain and units at night, leaving emitted light and fire above the tint.
+const nightShade=new Sprite(Texture.WHITE);
+nightShade.tint=0x061440;
+nightShade.alpha=0;
+world.addChild(terrainBright, fx.ground, fogSprite, entityLayer, nightShade, fx.smoke, fxLayer, fx.fire, fx.glow, ufxG); // scorch sits under the fog so it dims with it
 function blobScale(sp: Sprite, gx: number, gy: number, R: number) {
   sp.position.set(isoX(gx, gy) - fogOX, isoY(gx, gy) - fogOY); // world px relative to terrain origin
   sp.scale.set((R * TILE_W * 2 * FADE) / SOFT_PX, (R * TILE_H * 2 * FADE) / SOFT_PX); // iso-squashed disc
@@ -244,7 +251,7 @@ function resetFog(seed: number, W: number, H: number) {
 
 // a unit's sight = base range + HIGH-GROUND bonus (matches server), capped, ×doctrine
 function unitSight(u: StateMsg["units"][number], s: StateMsg): number {
-  return Math.min(VISION_CAP, (UNIT_STATS[u.unit].range + highGroundBonus(heightAt(u.x, u.y, s.seed, s.gridW, s.gridH))) * VISION_MULT) * modsFor(s.armyDoctrine).visionMult;
+  return s.front.weather.vision * Math.min(VISION_CAP, (UNIT_STATS[u.unit].range * s.bonuses.range + highGroundBonus(heightAt(u.x, u.y, s.seed, s.gridW, s.gridH))) * VISION_MULT) * modsFor(s.armyDoctrine).visionMult;
 }
 
 // Current-vision blobs — rebuilt at up to 30 Hz from the units' eased positions + radii
@@ -256,6 +263,7 @@ function rebuildVisionMask() {
   const vm = modsFor(s.armyDoctrine).visionMult;
   let i = 0;
   for (const b of s.bases) if (b.owner === s.you) { setVisBlob(i, b.x, b.y, BASE_VISION * vm); i++; }
+  for (const a of s.outposts) if(a.linked&&a.owner===s.you) setVisBlob(i++,a.x,a.y,a.facility==="Radar"?145:54);
   for (const e of unitViews.values()) if (e.u.owner === s.you) { setVisBlob(i, e.gx, e.gy, e.vr); i++; }
   for (let j = i; j < visPool.length; j++) visPool[j].visible = false;
   app.renderer.render({ container: visScene, target: visRT, clear: true });
@@ -274,6 +282,7 @@ function renderFog(s: StateMsg) {
     exploredCoarse.add(key); softBlob(expScene, gx, gy, R); grew = true;
   };
   for (const b of s.bases) if (b.owner === s.you) stamp(b.x, b.y, BASE_VISION * vm);
+  for(const a of s.outposts) if(a.linked&&a.owner===s.you) stamp(a.x,a.y,a.facility==="Radar"?145:54);
   for (const u of s.units) if (u.owner === s.you) stamp(u.x, u.y, unitSight(u, s));
   if (grew) app.renderer.render({ container: expScene, target: expRT, clear: true });
 }
@@ -349,16 +358,17 @@ function connect() {
       latestState = msg;
       if (viewButton.disabled && !contextLost) viewButton.disabled=false;
       // Leave the HUD and live controls independent of the graphics device.
-      updateHud(msg); updateSandstorm(msg); updateInventory(msg);
+      updateHud(msg); updateInventory(msg);
+      try { ops.receive(msg); } catch (e) { console.error("Operations display unavailable",e); }
       if (tactical.canvas.hidden) {
         try { render(msg); spawnShots(msg); spawnUfx(msg); }
         catch(error) { graphicsFailure(error,2); }
       }
     }
     else if (msg.type === "camps") { latestCamps = msg.camps; latestTurretBudget = msg.turretBudget; latestField = msg.fieldGeneral; latestAdvisor = msg.advisor; latestActiveOrder = msg.activeOrder ?? null; syncCommanders(); }
-    else if (msg.type === "notice") { showNotice(msg.text, msg.level); }
+    else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
-    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won); }
+    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won, msg.draw); ops.results(); }
     else if (msg.type === "doctrineOffer") { showDoctrinePicker(msg.current, msg.faction); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
@@ -374,36 +384,6 @@ function connect() {
   });
   window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 }
-// ---- SANDSTORM overlay: a drifting sand veil + countdown while the board-clearing storm scours the field ----
-let sandstormEl: HTMLDivElement | null = null;
-function updateSandstorm(s: StateMsg) {
-  const st = s.sandstorm;
-  if (!st) { if (sandstormEl) sandstormEl.style.opacity = "0"; return; }
-  if (!sandstormEl) {
-    const style = document.createElement("style");
-    style.textContent = "@keyframes sand-drift{0%{background-position:0 0,0 0}100%{background-position:240px -90px,-160px 60px}}";
-    document.head.appendChild(style);
-    sandstormEl = document.createElement("div");
-    sandstormEl.id = "sandstorm";
-    sandstormEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:50;opacity:0;transition:opacity .5s ease;" +
-      "background:" +
-      "repeating-linear-gradient(108deg,rgba(222,188,120,0) 0,rgba(222,188,120,.14) 7px,rgba(166,126,66,.07) 17px)," +
-      "radial-gradient(ellipse at 50% 38%,rgba(206,166,104,.18),rgba(150,108,54,.6));" +
-      "background-size:300px 300px,cover;animation:sand-drift 1.1s linear infinite;";
-    const banner = document.createElement("div");
-    banner.id = "sandstorm-banner";
-    banner.style.cssText = "position:absolute;top:13%;left:50%;transform:translateX(-50%);text-align:center;" +
-      "color:#2e2008;text-shadow:0 1px 0 rgba(255,232,182,.7);letter-spacing:.18em;font-weight:700;white-space:nowrap;";
-    sandstormEl.appendChild(banner);
-    document.body.appendChild(sandstormEl);
-  }
-  sandstormEl.style.opacity = String(0.3 + 0.55 * st.progress); // veil thickens as the storm peaks
-  (sandstormEl.firstChild as HTMLDivElement).innerHTML =
-    `<div style="font-size:32px">⛈ SANDSTORM</div>` +
-    `<div style="font-size:13px;font-weight:500;opacity:.9;letter-spacing:.08em">Both armies are being swept away. Bases survive.</div>` +
-    `<div style="font-size:15px;margin-top:5px">Production resumes in ${st.secsLeft}s</div>`;
-}
-
 // ---- ARTIFACT INVENTORY + FORGE (right panel) ----
 const invGrid = document.getElementById("inv-grid")!;
 const forgeEl = document.getElementById("forge")!;
@@ -642,46 +622,10 @@ function drawUfx(s: StateMsg, now: number) {
 function sendCmd(cmd: unknown) { engine?.postMessage(cmd); }
 connect();
 
-// ---- WEAPONS: every unit fires a realistic weapon CLASS; the class drives the projectile look, timing,
-// muzzle flash and impact. Particles/beams live in fx.ts (sprite particle engine, additive light).
-type WClass = "mg" | "hmg" | "gatling" | "autocannon" | "cannon" | "heavy" | "artillery" | "rocket" | "mlrs" | "missile" | "flame" | "laser" | "obelisk" | "tesla" | "rail";
-interface Weapon {
-  speed: number; arc: number; burst: number; gap: number; spread: number; // timing: ms-per-cell factor, lob height, rounds per server shot
-  tracer: number; len: number; width: number;                              // projectile look
-  flash: number; smoke: boolean; blast?: boolean;                          // muzzle
-  boom: number;                                                            // explosive impact size (0 = bullets: sparks / dirt)
-  beam?: number; beamW?: number;                                           // instant beam weapons: lifetime ms + width
-}
-const WEAPONS: Record<WClass, Weapon> = {
-  mg:         { speed: 0.5, arc: 0, burst: 3, gap: 55, spread: 5, tracer: 0xffb050, len: 9, width: 1.1, flash: 0.55, smoke: false, boom: 0 },
-  hmg:        { speed: 0.55, arc: 0, burst: 3, gap: 75, spread: 6, tracer: 0xffa040, len: 12, width: 1.5, flash: 0.8, smoke: false, boom: 0 },
-  gatling:    { speed: 0.45, arc: 0, burst: 7, gap: 26, spread: 7, tracer: 0xffc060, len: 11, width: 1.3, flash: 0.9, smoke: false, boom: 0 },
-  autocannon: { speed: 0.6, arc: 1, burst: 2, gap: 120, spread: 4, tracer: 0xffd070, len: 12, width: 1.9, flash: 1.0, smoke: true, boom: 0.35 },
-  cannon:     { speed: 0.75, arc: 2, burst: 1, gap: 0, spread: 0, tracer: 0xffe6a0, len: 16, width: 2.4, flash: 1.6, smoke: true, blast: true, boom: 0.95 },
-  heavy:      { speed: 0.85, arc: 3, burst: 1, gap: 0, spread: 0, tracer: 0xffe6a0, len: 18, width: 3.0, flash: 2.1, smoke: true, blast: true, boom: 1.35 },
-  artillery:  { speed: 2.0, arc: 70, burst: 1, gap: 0, spread: 0, tracer: 0xffd890, len: 6, width: 2.2, flash: 2.4, smoke: true, blast: true, boom: 1.7 },
-  rocket:     { speed: 1.2, arc: 6, burst: 1, gap: 0, spread: 0, tracer: 0xffc060, len: 6, width: 1.8, flash: 0.9, smoke: true, boom: 0.8 },
-  mlrs:       { speed: 1.9, arc: 55, burst: 4, gap: 140, spread: 14, tracer: 0xffc060, len: 6, width: 1.8, flash: 1.2, smoke: true, boom: 1.0 },
-  missile:    { speed: 1.0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0xfff0c0, len: 6, width: 1.7, flash: 0.8, smoke: true, boom: 0.85 },
-  flame:      { speed: 0.9, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0xff9a30, len: 0, width: 0, flash: 0.6, smoke: false, boom: 0 },
-  laser:      { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0xff5a3a, len: 0, width: 0, flash: 0.7, smoke: false, boom: 0, beam: 280, beamW: 1.4 },
-  obelisk:    { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0xff3a2a, len: 0, width: 0, flash: 1.4, smoke: false, boom: 0.9, beam: 420, beamW: 2.6 },
-  tesla:      { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0x8fd8ff, len: 0, width: 0, flash: 0.9, smoke: false, boom: 0, beam: 200, beamW: 1.3 },
-  rail:       { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0xbfe0ff, len: 0, width: 0, flash: 1.6, smoke: true, boom: 1.0, beam: 320, beamW: 2.0 },
-};
-const WEAPON_OF: Record<string, WClass> = {
-  gunner: "mg", spitter: "mg", nod_spitter: "rocket", rocket: "rocket", nod_rocket: "rocket", nod_bike: "rocket", nod_flamer: "flame",
-  humvee: "hmg", nod_buggy: "hmg", devourer: "hmg", nod_devourer: "rocket", titan: "hmg", nod_titan: "autocannon",
-  turret: "autocannon", nod_turret: "gatling", baseturret: "heavy", warmech: "autocannon", nod_warmech: "cannon",
-  tank: "cannon", nod_lighttank: "cannon", mammoth: "heavy", nod_mammoth: "rail", siege: "artillery", nod_siege: "mlrs",
-  tesla: "tesla", nod_tesla: "laser", railwalker: "rail", nod_railwalker: "obelisk", singularity: "rail", nod_singularity: "heavy",
-  gunship: "autocannon", nod_gunship: "autocannon", nod_dronewing: "hmg", spore: "rocket", nod_spore: "rocket",
-};
-const weaponOf = (kind: string): WClass => WEAPON_OF[kind] ?? ((UNIT_STATS as Record<string, { flying?: boolean }>)[kind]?.flying ? "missile" : "mg");
 interface Proj {
   w: Weapon; wc: WClass; ax: number; ay: number; bx: number; by: number; t0: number; travel: number; hit: boolean; seed: number;
   ox: number; oy: number; mox: number; moy: number; baked: boolean; sc: number; air: number; arc: number; tid?: number; homing?: boolean;
-  head?: Sprite; glowS?: Sprite; fired?: boolean; lastPuff?: number; hx?: number; hy?: number; mh?: number; lastT?: number;
+  head?: Sprite; glowS?: Sprite; lastX?:number; lastY?:number; fired?: boolean; lastPuff?: number; hx?: number; hy?: number; mh?: number; lastT?: number;
 }
 const projectiles: Proj[] = [];
 // visual family for a unit type — several summon types share an art/shot/muzzle family.
@@ -712,29 +656,24 @@ const MUZZLE: Record<string, number> = { gunner: 11, humvee: 12.5, tank: 25, tur
 // extra screen-up per flying FAMILY so their fire leaves the aircraft at altitude.
 const FLY_LIFT: Record<string, number> = { jet: 16, gunship: 13, drone: 12, orb: 14 };
 const TAU = Math.PI * 2;
-// dashed straight line A→B (Pixi has no native dash) — short segments, used for rifle/MG tracers
-function dashLine(x1: number, y1: number, x2: number, y2: number, dash: number, gap: number, style: { color: number; width: number; alpha: number }) {
-  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-  if (len < 0.001) return;
-  const ux = dx / len, uy = dy / len;
-  for (let d = 0; d < len; d += dash + gap) {
-    const e = Math.min(len, d + dash);
-    fxLayer.moveTo(x1 + ux * d, y1 + uy * d).lineTo(x1 + ux * e, y1 + uy * e).stroke(style);
-  }
-}
 // ---- DEATH FX: vehicles explode with shrapnel; gunners fall over (handled in reconcileUnits) ----
 const DEATH_BLAST_SCALE: Record<string, number> = { tank: 2.4, turret: 2.1, humvee: 1.6, drone: 1.1, jet: 1.5, gunship: 2.0, mech: 2.0, walker: 1.7, tesla: 1.3, swarmling: 0.9, orb: 1.8 };
+let blastGeneration=0;
 function spawnDeathBlast(gx: number, gy: number, kind: string, uscale = 1, vsx = 0, vsy = 0) {
   const s = latestState; if (!s) return;
   const fam = famOf(kind), S = (DEATH_BLAST_SCALE[fam] ?? 1.4) * (0.6 + 0.4 * uscale);
   const flying = !!(UNIT_STATS as Record<string, { flying?: boolean }>)[kind]?.flying;
   const x = isoX(gx, gy) + vsx * 0.08, y = isoY(gx, gy) - elevAt(gx, gy, s.seed, s.gridW, s.gridH) - 3 + vsy * 0.08;
   const z = flying ? (FLY_LIFT[fam] ?? 14) * uscale : 0;
+  // Do not spend the particle budget on casualties outside the camera.
+  const sx=world.x+x*cam.scale,sy=world.y+(y-z)*cam.scale,pad=220*cam.scale;
+  if(sx< -pad||sx>app.screen.width+pad||sy< -pad||sy>app.screen.height+pad)return;
   const size = S * 0.85;
   fx.explosion(x, y, size, { air: flying, z, smoke: 1.4, sparks: 1.4 });
+  const generation=blastGeneration;
   // heavy hardware cooks off: delayed secondary blasts around the hull
   const n = fam === "tank" || fam === "mech" || fam === "walker" || fam === "turret" ? 2 : fam === "gunship" || fam === "orb" ? 1 : 0;
-  for (let k = 0; k < n; k++) setTimeout(() => fx.explosion(x + (Math.random() - 0.5) * S * 9, y + (Math.random() - 0.5) * S * 4, size * 0.55, { air: flying, z, scorch: false, dirt: false }), 160 + k * 210 + Math.random() * 120);
+  for (let k = 0; k < n; k++) setTimeout(() => generation===blastGeneration && fx.explosion(x + (Math.random() - 0.5) * S * 9, y + (Math.random() - 0.5) * S * 4, size * 0.55, { air: flying, z, scorch: false, dirt: false }), 160 + k * 210 + Math.random() * 120);
   if (!flying) fx.scorch(x, y, 11 * S, 40000);
   spawnDebris(gx, gy, kind, uscale, S, vsx, vsy); // physics shrapnel: chunky metal + embers flung with gravity/tumble
 }
@@ -747,9 +686,6 @@ const debris: Shard[] = [];
 const SHARD_COLS = [0x5a5d61, 0x45484c, 0x34373a, 0x2a2c2f]; // charred steel
 const DEBRIS_TIMESCALE = 0.4; // <1 = slow-motion debris (arcs, fall, tumble all drift through the air slower)
 const FIRE_MS = 3000;         // shrapnel is ablaze for this long, then cools to bare metal
-interface Smoke { x: number; y: number; vx: number; vy: number; t0: number; r: number; }
-const smoke: Smoke[] = [];    // dark grey blast cloud that billows out then dissipates
-const SMOKE_MS = 5000;        // cloud fully fades over 5s
 function spawnDebris(gx: number, gy: number, kind: string, uscale: number, S: number, vsx = 0, vsy = 0) {
   const s = latestState;
   if (!s || debris.length > 380) return;
@@ -776,17 +712,6 @@ function spawnDebris(gx: number, gy: number, kind: string, uscale: number, S: nu
   }
 }
 function drawDebris(now: number, dtMs: number) {
-  // dark grey smoke cloud (behind the shrapnel): billows in, expands, drifts up, gone by 5s
-  for (let i = smoke.length - 1; i >= 0; i--) {
-    const m = smoke[i], age = now - m.t0;
-    if (age >= SMOKE_MS) { smoke.splice(i, 1); continue; }
-    const k = age / SMOKE_MS, t = age / 1000;
-    const x = m.x + m.vx * t, y = m.y + m.vy * t;             // slow rise + drift
-    const r = m.r * (1 + k * 2.2);                            // expands as it dissipates
-    const alpha = Math.min(1, age / 600) * (1 - k) * 0.5;     // billows in, then fades to nothing
-    fxLayer.circle(x, y, r * 1.15).fill({ color: 0x24262b, alpha: alpha * 0.6 }); // soft outer
-    fxLayer.circle(x, y, r).fill({ color: 0x2e3036, alpha });                      // dark grey body
-  }
   const dt = Math.min(0.05, dtMs / 1000) * DEBRIS_TIMESCALE;
   for (let i = debris.length - 1; i >= 0; i--) {
     const d = debris[i], age = now - d.t0;
@@ -848,7 +773,7 @@ function spawnShots(s: StateMsg) {
     }
     const air = targetLift(sh.tid != null ? byId.get(sh.tid) : undefined);
     const sc = Math.min(2.2, sh.scale ?? 1);
-    const travel = w.beam ?? Math.max(45, Math.min(460, 70 + cells * 5) * w.speed);
+    const travel = duration(w,cells);
     const lob = wc === "artillery" || wc === "mlrs" ? w.arc * (0.5 + Math.min(1, cells / 50)) : w.arc;
     for (let b = 0; b < w.burst; b++) {
       const a = Math.random() * TAU, r = (sh.hit ? 0 : 7 + Math.random() * 8) + w.spread * Math.random() * (b ? 1 : 0.3);
@@ -921,31 +846,52 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
   const cx = sx + (ex - sx) * t, cy = sy + (ey - sy) * t - Math.sin(t * Math.PI) * p.arc;
   const ang = Math.atan2((ey - sy) - Math.cos(t * Math.PI) * Math.PI * p.arc, ex - sx);
   if (t >= 1) { impact(p, ex, ey); return true; }
-  if (p.wc === "rocket" || p.wc === "mlrs") drawRocketHead(p, cx, cy, ang, now);
+  if (p.wc === "rocket" || p.wc === "mlrs" || p.wc === "missile") drawRocketHead(p, cx, cy, ang, now);
   else {
-    if (!p.head) { p.head = fx.take(fx.T.streak, w.tracer); p.head.anchor.set(0.88, 0.5); }
-    const len = (w.len + (p.wc === "artillery" ? 0 : 0)) * p.sc;
-    p.head.position.set(cx, cy); p.head.rotation = ang; p.head.scale.set((len * 2) / 64, (w.width * 3 * p.sc) / 16);
-    if (p.wc === "cannon" || p.wc === "heavy" || p.wc === "artillery" || p.wc === "autocannon") {
-      if (!p.glowS) p.glowS = fx.take(fx.T.glow, w.tracer);
-      p.glowS.position.set(cx, cy); p.glowS.scale.set((w.width * 3.2 * p.sc) / 32); p.glowS.alpha = 0.7;
+    const shell=w.boom>0;
+    const width=Math.max(w.width*p.sc,1.65/cam.scale);
+    const travel=Math.hypot(cx-sx,cy-sy);
+    const length=Math.min(7+travel,Math.max(19,w.len*2.5)*p.sc);
+    if(!p.head){
+      p.head=fx.take(fx.T.tracer);p.head.anchor.set(.84,.5);
+      p.glowS=fx.take(fx.T.glow,shell?0xff842a:w.tracer);
     }
-    if (p.wc === "artillery" && (p.lastPuff ?? 0) + 45 < now) { p.lastPuff = now; fx.smokePuff(cx, cy, 0.35, { dark: false, vz: 2, life: 900, a: 0.25 }); }
+    p.head.position.set(cx,cy);
+    p.head.rotation=ang;
+    p.head.scale.set(length/192,(width*5)/48);
+    p.glowS!.position.set(cx,cy);p.glowS!.scale.set(width*(shell?5.4:3.8)/32);
+    p.glowS!.alpha=shell?.51:.33;
+    if (shell && w.boom>.5) vapor(p,cx,cy,false);
   }
   return false;
 }
-// rocket/missile head: hot motor flare + glow + a billowing smoke trail laid down behind it
-function drawRocketHead(p: Proj, x: number, y: number, ang: number, now: number) {
-  const w = p.w;
-  if (!p.head) { p.head = fx.take(fx.T.flare, 0xfff2d0); p.glowS = fx.take(fx.T.glow, 0xffa040); }
-  p.head.position.set(x, y); p.head.rotation = ang; p.head.scale.set((3.4 * p.sc) / 32);
-  p.glowS!.position.set(x, y); p.glowS!.scale.set((w.width * 4 * p.sc) / 32); p.glowS!.alpha = 0.55 + 0.25 * Math.sin(now / 25 + p.seed);
-  if ((p.lastPuff ?? 0) + 16 < now) {
-    p.lastPuff = now;
-    const bx = x - Math.cos(ang) * 2, by = y - Math.sin(ang) * 2;
-    fx.smokePuff(bx, by, 0.5 * p.sc, { vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 4, vz: 3, life: 900 + Math.random() * 600, dark: false, a: 0.42 });
-    fx.part({ tex: fx.T.glow, x: bx, y: by, life: 140, s0: 2.2 * p.sc, s1: 0.8 * p.sc, a0: 0.8, a1: 0, ramp: RAMP.hot });
+
+// Lay down a continuous wake in world space. Emitting by distance keeps
+// curved trails connected even when the frame rate drops or a missile turns.
+function vapor(p:Proj,x:number,y:number,rocket:boolean) {
+  const dx=x-(p.lastX??x),dy=y-(p.lastY??y),distance=Math.hypot(dx,dy);
+  if(p.lastX!=null&&distance<(rocket?4:7))return;
+  const count=Math.min(7,Math.max(1,Math.ceil(distance/(rocket?6:10))));
+  for(let i=0;i<count;i++){
+    const bx=x-dx*i/count,by=y-dy*i/count;
+    fx.smokePuff(bx,by,p.sc*(rocket?.88:.55),{vx:Math.sin(p.seed+bx)*4,vy:0,vz:6,
+      life:rocket?960:490,dark:false,a:rocket?.5:.24});
+    if(rocket)fx.part({tex:fx.T.glow,x:bx,y:by,life:156,s0:3*p.sc,s1:.6*p.sc,
+      a0:.71,ramp:p.wc==="missile"?RAMP.plasma:RAMP.hot});
   }
+  p.lastX=x;p.lastY=y;
+}
+function drawRocketHead(p:Proj,x:number,y:number,ang:number,now:number) {
+  const ion=p.wc==="missile";
+  if(!p.head){
+    p.head=fx.take(ion?fx.T.ion:fx.T.motor);p.head.anchor.set(.84,.5);
+    p.glowS=fx.take(fx.T.glow,ion?0x54caff:0xff7820);
+  }
+  const pulse=.95+.11*Math.sin(now/21+p.seed);
+  p.head.position.set(x,y);p.head.rotation=ang;
+  p.head.scale.set(27*p.sc*pulse/192,17*p.sc/48);
+  p.glowS!.position.set(x,y);p.glowS!.scale.set(13*p.sc*pulse/32);p.glowS!.alpha=.68;
+  vapor(p,x-Math.cos(ang)*4,y-Math.sin(ang)*4,true);
 }
 // ---- WRAITH WINGTIP WINDSTREAMS: white vortices trailing off the outer wingtips, fading to transparent over 5s ----
 interface WindPuff { x: number; y: number; t0: number; vx: number; vy: number; r: number; col?: number; am?: number; life?: number; }
@@ -1066,6 +1012,12 @@ function drawWind(now: number) {
 app.ticker.add(() => {
   if (!latestState) return;
   const s = latestState, now = performance.now();
+  nightShade.alpha=s.front.weather.night*.32;
+  if(nightShade.alpha>0){
+    nightShade.position.set(-world.x/cam.scale,-world.y/cam.scale);
+    nightShade.width=app.screen.width/cam.scale;
+    nightShade.height=app.screen.height/cam.scale;
+  }
   fx.update(app.ticker.deltaMS, now); // particles, beams, burning wrecks, scorch fade
   emitWind(now); // contrails keep streaming even when nothing else is on the fx layer
   fxLayer.clear(); ufxG.clear();
@@ -1154,11 +1106,11 @@ function showMatchmaking() {
 }
 function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
-function showEndscreen(won: boolean) {
+function showEndscreen(won: boolean, draw: boolean) {
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
-    `<div class="big">${won ? "VICTORY" : "DEFEAT"}</div>` +
-    `<div class="end2">${won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
+    `<div class="big">${draw ? "DRAW" : won ? "VICTORY" : "DEFEAT"}</div>` +
+    `<div class="end2">${draw ? "Both bases destroyed" : won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
     `<div class="endbtns"><button id="end-solo">▸ New game</button><button id="end-online">⚔ Find online opponent</button></div>`;
   el.className = "show " + (won ? "win" : "lose"); // re-set class so the entrance animation replays
   (document.getElementById("end-solo") as HTMLButtonElement).onclick = () => restart(true);
@@ -1216,7 +1168,7 @@ function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
     `<div class="dpanel">` +
     `<svg class="dtimer" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="18"/><circle class="ring" cx="22" cy="22" r="18"/><text id="dtnum" x="22" y="26.5">${DOCTRINE_SECONDS}</text></svg>` +
     `<h3>Choose your army</h3>` +
-    `<div class="dsub">First your faction, then your doctrine. Auto-selects Anthropic · Combined Arms when the timer runs out.</div>` +
+    `<div class="dsub">Choose a faction and doctrine. Protect your HQ and destroy the enemy HQ to win. Press M for the map.</div>` +
     `<div class="facrow"></div>` +
     `<div class="facros"></div>` +
     `<div class="dcards"></div></div>`;
@@ -1246,7 +1198,7 @@ function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
     c.onclick = () => pickDoctrine(d.id);
     cards.appendChild(c);
   }
-  stage.appendChild(el);
+  document.body.appendChild(el);
   // 15s circular spindown → auto-pick Combined Arms (balanced) on timeout
   const ring = el.querySelector(".ring") as SVGCircleElement;
   ring.style.strokeDasharray = `${C}`;
@@ -1499,6 +1451,13 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
   const body = neutral ? 0x615b48 : tint(accent, -0.5); // muted structure; accent = trim/lights/beacon
   const pulse = 0.5 + 0.5 * Math.sin(s.tick / 6);
   const gy = cy + 4; // building footing on the tile
+  if(a.ruinedUntil>s.tick){
+    g.ellipse(cx,gy,25,11).fill({color:0x090b10,alpha:.84});
+    for(let i=0;i<6;i++)isoBox(g,cx+Math.sin(i*72)*12,gy+Math.cos(i*72)*6,6,3,3+i%4,0x4e4545);
+    const ruin=new Text({text:"Rebuilding "+Math.ceil((a.ruinedUntil-s.tick)/10)+"s",style:{fontSize:12,fill:0xffba64}});
+    ruin.anchor.set(.5,1);ruin.position.set(cx,gy-20);g.addChild(ruin);
+    return g;
+  }
 
   // shadow + capture-glow pad (stronger pulse while neutral, to read as "claimable")
   g.ellipse(cx, gy + 2, 18, 9).fill({ color: 0x000000, alpha: 0.32 });
@@ -1521,6 +1480,17 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
 
   if (a.owner >= 0 && a.hp < a.maxHp) g.rect(cx - 12, beaconY - 12, (a.hp / a.maxHp) * 24, 2.5).fill(accent); // hp
 
+  if(a.facility==="Radar"){
+    g.arc(cx,beaconY-2,10,.12,Math.PI-.32).stroke({color:accent,width:3});
+    g.circle(cx,beaconY-7,14+6*pulse).stroke({color:accent,alpha:.42,width:1});
+  }else if(a.facility==="Oil"){
+    g.moveTo(cx-7,topY).lineTo(cx,topY-23).lineTo(cx+7,topY).moveTo(cx-5,topY-6).lineTo(cx+4,topY-11).lineTo(cx-2,topY-15).stroke({color:accent,width:2});
+  }else if(a.facility==="Factory"){
+    for(let i=0;i<2;i++)isoBox(g,cx+7-13*i,gy-7,4,2,22+i*3,0x536877);
+  }else{
+    g.moveTo(cx,beaconY+6).lineTo(cx+22,beaconY-6).stroke({color:0x465c66,width:6});
+    g.circle(cx+22,beaconY-6,3).fill(accent);
+  }
   // capture SPINDOWN: a circular progress ring while a builder is channeling the claim
   const capping = neutral && a.capProgress > 0;
   const ringY = beaconY - 16;
@@ -1532,14 +1502,12 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
     const a0 = -Math.PI / 2;
     g.moveTo(cx + 9 * Math.cos(a0), ringY + 9 * Math.sin(a0)).arc(cx, ringY, 9, a0, a0 + a.capProgress * Math.PI * 2).stroke({ color: cc, width: 3.2, alpha: 0.95 });
   }
-  const label = neutral ? (capping ? `${a.bonus.label}  ⟳ ${Math.round(a.capProgress * 100)}%` : `${a.bonus.label}  ▸ send a builder`) : a.bonus.label;
+  const label = a.bonus.label+(neutral?(capping?"  "+Math.floor(100*a.capProgress)+"%":""):(a.linked?"  •":"  CUT"));
   const t = new Text({ text: label, style: { fill: accent, fontFamily: "JetBrains Mono, monospace", fontSize: 10 } });
   t.anchor.set(0.5, 1); t.x = cx; t.y = (capping ? ringY - 12 : beaconY) - (a.owner >= 0 && a.hp < a.maxHp ? 16 : 8); g.addChild(t);
   g.zIndex = a.x + a.y; // sits with terrain depth
-  if (neutral) { // click to direct forces to capture it
-    g.eventMode = "static"; g.cursor = "pointer";
-    g.on("pointertap", () => sendCmd({ type: "captureOutpost", id: a.id }));
-  }
+  g.eventMode="static";g.cursor="pointer";
+  g.on("pointertap",()=>ops.choose(a.id-1));
   return g;
 }
 
@@ -2170,6 +2138,7 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
   const glow = u.owner === s.you ? GLOW_OWN : GLOW_ENEMY; // ground glow = allegiance (green ally / red enemy)
   const body = factionColorOf(u, s); // faction color (for the turret pedestal)
   // soft DIRECTIONAL contact shadow (key light upper-left → shadow falls down-right), layered for a
+  if(u.isolated&&u.owner===s.you)g.ellipse(0,1,rad+4,(rad+4)*.55).stroke({color:0xffad53,width:1.3,alpha:.85});
   // blurred penumbra → tight contact core, so the unit reads as grounded rather than a flat disc.
   if (!baked) { // baked sprites carry their own rendered shadow
     g.ellipse(2.4, 5, 13 * fp.x, 5.2 * fp.y).fill({ color: 0x000000, alpha: 0.14 }); // outer penumbra
@@ -2412,6 +2381,7 @@ function reconcileUnits(s: StateMsg) {
   }
   for (const [id, e] of unitViews) if (!live.has(id)) {
     const d = dyingNow.get(id);
+    dyingNow.delete(id);
     if (d && famOf(d.kind) === "gunner") startFallOver(e); // infantry: tip over + fade (keeps its art briefly)
     else if (d) { // vehicle: explode w/ shrapnel; ground vehicles leave a charred husk, aircraft leave only debris
       spawnDeathBlast(d.x, d.y, d.kind, d.scale ?? 1, e.vsx, e.vsy);
@@ -2421,6 +2391,9 @@ function reconcileUnits(s: StateMsg) {
     else e.holder.destroy({ children: true, context: true, style: true }); // left vision (fog) — silent removal, no death FX
     unitViews.delete(id);
   }
+  // The first sight of a vehicle can be its final snapshot.
+  for(const d of dyingNow.values())if(famOf(d.kind)!=="gunner")
+    spawnDeathBlast(d.x,d.y,d.kind,d.scale??1);
 }
 
 // glide every holder toward its target cell each frame (frame-rate independent exponential ease)
@@ -2624,15 +2597,17 @@ function buildCommanders() {
   const orders = document.createElement("div");
   orders.className = "orders";
   orders.innerHTML =
-    `<div class="ordhd">⌖ ORDERS <span class="ordsub">→ broadcast to your whole staff</span></div>` +
-    `<textarea id="order-input" placeholder="Command your generals & advisors…  e.g. “push the east, tanks up front, save for armor”  (Enter to send)"></textarea>` +
-    `<button class="send" id="order-send">Relay order ▸</button>`;
+    `<div class="ordhd">ORDERS <button id="draft-order" title="Suggest a plan based on your text and the visible battlefield">Draft plan</button></div>` +
+    `<textarea id="order-input" placeholder="Try “Distract east, then flank west with tanks and attack HQ” (Enter to send)"></textarea>` +
+    `<button class="send" id="order-send">Relay order</button>`;
   controlsEl.appendChild(orders);
+  setupDraft(()=>latestState,showNotice);
   const relay = () => {
     const inp = document.getElementById("order-input") as HTMLTextAreaElement;
     const text = inp.value.trim();
     if (!text) return;
     inp.value = "";
+    inp.dispatchEvent(new Event("input",{bubbles:true}));
     sendCmd({ type: "command", text });
   };
   (document.getElementById("order-send") as HTMLButtonElement).onclick = relay;
@@ -2660,7 +2635,7 @@ function syncCommanders() {
     const remain = Math.max(0, Math.ceil((c.cooldownUntil - Date.now()) / 1000));
     setText(`cool-${c.id}`, c.compiling ? "compiling…" : remain > 0 ? `recompiles in ${remain}s` : "");
   }
-  if (latestField) { setText("lbl-field", latestField.label); setText("mem-field", latestField.prompt); }
+  if (latestField) { setText("lbl-field",latestState?"Field Gen. "+latestState.front.command.leader:latestField.label); setText("mem-field", latestField.prompt); }
   const fa = document.getElementById("fgactive");
   if (fa) {
     if (latestActiveOrder) {
@@ -2799,7 +2774,38 @@ function graphicsFailure(error:unknown, count:number) {
   showNotice("Switched to tactical view. The match is still running.", "info");
 }
 
+const ops=operations(stage,sendCmd,
+  ()=>({x:world.x,y:world.y,zoom:cam.scale}),
+  c=>{world.x=c.x;world.y=c.y;cam.scale=c.zoom;world.scale.set(c.zoom);},
+  (s,seek)=>{
+    latestState=s;
+    updateHud(s);updateInventory(s);
+    if(!tactical.canvas.hidden)return;
+    try{
+      if(seek){
+        blastGeneration++;
+        for(const shot of projectiles)releaseProj(shot);
+        projectiles.length=windPuffs.length=debris.length=ufxList.length=0;
+        windTrails.clear();fx.clearForSeek();fxLayer.clear();ufxG.clear();
+        for(const w of [...wrecks,...dyingUnits])w.holder.destroy({children:true,context:true,style:true});
+        wrecks.length=0;dyingUnits.length=0;
+        for(const e of unitViews.values())e.holder.destroy({children:true,context:true,style:true});
+        unitViews.clear();
+        exploredCoarse.clear();
+        for (const c of expScene.removeChildren()) c.destroy();
+        if(expRT)app.renderer.render({container:expScene,target:expRT,clear:true});
+      }
+      render(s);spawnShots(s);spawnUfx(s);
+    }catch(error){graphicsFailure(error,2);}
+  });
+// The replay layout fills the viewport and changes the size of the battlefield.
+new ResizeObserver(()=>{
+  if(!contextLost&&stage.clientWidth&&stage.clientHeight)app.resize();
+}).observe(stage);
+let effectsInterrupted=false;
 startFrames(time=>{
+  try { ops.frame(time,!tactical.canvas.hidden); effectsInterrupted=false; }
+  catch(e) { if(!effectsInterrupted)console.error("Overlay frame interrupted",e); effectsInterrupted=true; }
   if (!tactical.canvas.hidden) {
     if (latestState) tactical.draw(time,latestState,world.x,world.y,cam.scale);
     return;

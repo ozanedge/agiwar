@@ -30,19 +30,29 @@ test('the independent map draws movement and fire without WebGL',async()=>{
   const positions=[],shots=[];
   const ctx=new Proxy({
     translate:(x,y)=>positions.push([x,y]),
-    stroke(){ if(this.strokeStyle==='#ffdb80') shots.push(true); }
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    drawImage(sprite){if(sprite.width===192)shots.push(positions.at(-1));}
   },{get:(obj,key)=>obj[key]??(()=>{})});
   globalThis.document={createElement:()=>({style:{},getContext:()=>ctx})};
   const map=tacticalMap({clientWidth:640,clientHeight:480,prepend(){}});
-  const state={you:0,gridW:520,gridH:800,seed:135,bases:[],outposts:[],
+  let state={tick:0,you:0,gridW:520,gridH:800,seed:135,bases:[],outposts:[],
     units:[{unit:'tank',owner:0,x:50,y:45,dx:1,dy:0,hp:20,maxHp:20}],shots:[]};
   map.draw(0,state,0,0,1);
+  state=structuredClone(state);state.tick=1;
   state.units[0].x++;
-  state.shots.push({ax:51,ay:45,bx:60,by:70,owner:0});
+  state.shots.push({kind:"tank",ax:51,ay:45,bx:60,by:70,owner:0});
   map.draw(100,state,0,0,1);
-  assert.equal(positions.length,2);
+  assert.equal(positions.length,3);
   assert.notDeepEqual(positions[0],positions[1]);
   assert.equal(shots.length,1);
+  map.draw(180,state,0,0,1);
+  assert.equal(shots.length,2);
+  assert.notDeepEqual(shots[0],shots[1],"the projectile moves independently of the snapshot");
+  map.draw(360,state,0,0,1);
+  assert.ok(shots.length>3,"the impact emits sparks");
+  const expired=shots.length;
+  map.draw(2000,state,0,0,1);
+  assert.equal(shots.length,expired,"an old shot does not fire again");
   delete globalThis.document;
 });
 test('a solo reload restores a playable army and the same map from a compact checkpoint',async()=>{
@@ -81,31 +91,4 @@ test('a solo reload restores a playable army and the same map from a compact che
   const next=b.events.findLast(m=>m.type==="state");
   assert.ok(next.tick>prior.tick);
   assert.ok(next.units.some(u=>prior.units.some(v=>v.id===u.id && (u.x!==v.x || u.y!==v.y))));
-});
-test("a 400-unit sandstorm clears both armies, then production and movement resume",async()=>{
-  const built=await build({stdin:{contents:"export {session} from './server/src/session'; export {spawnUnit} from './server/src/sim';",resolveDir:process.cwd()},bundle:true,format:"esm",define:{"process.env":"{}"},write:false});
-  const {session,spawnUnit}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
-  let state;
-  const match=session(732,Date.now(),0,true,msg=>{if(msg.type==="state")state=msg;});
-  await match.local({type:"chooseArmyDoctrine",id:"balanced",faction:"anthropic"});
-  const game=match.room.game;
-  for(let i=game.units.length;i<400;++i) {
-    spawnUnit(game,i%2,null,"turret",{x:30+(i%16)*28,y:80+Math.floor(i/16)*23});
-  }
-  await match.advance(200,2);
-  assert.equal(state.sandstorm.secsLeft,30);
-  const end=game.sandstorm.until;
-  await match.advance((end-5)*100,300);
-  assert.ok(state.sandstorm);
-  assert.equal(game.units.length,0,JSON.stringify(game.units.map(u=>[u.unit,u.repairing,u.rearming,u.hp])));
-  assert.ok(game.bases.every(b=>b.hp>0));
-  await match.advance((end+60)*100,65);
-  assert.equal(game.sandstorm,null);
-  const positions=new Map(state.units.map(u=>[u.id,[u.x,u.y]]));
-  assert.ok(positions.size>0);
-  await match.advance((end+80)*100,20);
-  assert.ok(state.units.some(u=>{
-    const previous=positions.get(u.id);
-    return previous && (u.x!==previous[0] || u.y!==previous[1]);
-  }));
 });

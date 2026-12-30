@@ -33,8 +33,13 @@ export function createDecisionRunner(player: number): DecisionRunner {
   const resolve = (g: GameState, key: string, auto: boolean, log: (t: string) => void, refresh: () => void) => {
     if (!pending) return;
     const opt = pending.opts[key] ?? pending.opts[pending.defaultKey];
-    opt?.run();
-    log(`▸ ${opt?.label ?? "Hold"}${auto ? " (auto)" : ""}`);
+    // The campaign already defends a threatened HQ and releases the troops
+    // when it is safe. Only an explicit choice should pin them there forever.
+    if(auto&&pending.tag==="threat")log("▸ HQ defense left to the commander (auto)");
+    else {
+      opt?.run();
+      log(`▸ ${opt?.label ?? "Hold"}${auto ? " (auto)" : ""}`);
+    }
     refresh(); // surface any new active field tactic (and camp changes) in the commander cards
     pending = null;
   };
@@ -85,7 +90,7 @@ export function createDecisionRunner(player: number): DecisionRunner {
 
       // (2) OBJECTIVE LIVE — a neutral outpost is up; commit, scout, or ignore. (the commitment call, #5)
       if (!built) {
-        const neutral = g.outposts.filter((a) => a.owner < 0);
+        const neutral = g.outposts.filter((a) => a.owner < 0 && a.ruinedUntil<=g.tick);
         if (neutral.length && lastTag !== "objective") {
           // pick the most valuable, then nearest-to-us as tiebreak
           neutral.sort((a, b) => b.bonus.amount - a.bonus.amount || cheb(a.x, a.y, base.x, base.y) - cheb(b.x, b.y, base.x, base.y));

@@ -1,8 +1,10 @@
+import {CAP,leaders,tacticalWords} from "../../shared/front.js";
+import {demolish,intel,issue,link,review,strike} from "./campaign.js";
 // One isolated simulation per game. Friends apply the same ordered inputs at the same ticks.
 import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
-import { GameState, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
+import { GameState, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
 import { UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
@@ -51,9 +53,7 @@ const sendState = (ws: Receiver, g: GameState, player: number, includeShots = fa
     armyDoctrine: g.players[player].armyDoctrine,
     faction: g.players[player].faction, factions: g.players.map((p) => p.faction),
     rally: g.players[player].rally ? { x: g.players[player].rally!.x, y: g.players[player].rally!.y } : null,
-    sandstorm: g.sandstorm
-      ? { progress: Math.min(1, (g.tick - g.sandstorm.from) / Math.max(1, g.sandstorm.until - g.sandstorm.from)), secsLeft: Math.ceil((g.sandstorm.until - g.tick) / TICK_HZ) }
-      : null,
+    front:intel(g,player),
     shots: includeShots ? visibleShots(g, player) : [],
     deaths: includeShots ? visibleDeaths(g, player) : [],
     ufx: includeShots ? visibleUfx(g, player) : [],
@@ -92,10 +92,10 @@ async function recompileCamps(ws: Receiver, g: GameState, player: number, camps:
     if (pending.get(camp) !== request) return;
     pending.delete(camp);
     camp.compiling = false;
-    const { spec, mix, source } = results[i];
+    const { spec, mix } = results[i];
     camp.spec = spec;
     if (mix && trainable.some(u => (mix[u] ?? 0) > 0)) camp.production.mix = mix;
-    send(ws, { type: "notice", level: "info", text: `${camp.label} retrained via ${source}.` });
+    if(camps.length===1)send(ws,{type:"notice",level:"info",text:camp.label+" updated."});
   });
   sendOwnCamps(ws, g, player);
 }
@@ -119,7 +119,7 @@ export function checkpoint(room:Room) {
 }
 export type Snapshot = NonNullable<ReturnType<typeof checkpoint>>;
 export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, saved?:Snapshot) {
-  const game = newGame(mapSeed);
+  const game = newGame(mapSeed,saved?.game.seed);
   const members: Member[] = humans.map((ws, i) => ({ ws, player: i }));
   const runners: (FieldGeneralRunner | null)[] = [createFieldGeneral(0), bot ? null : createFieldGeneral(1)];
   const advisors: (AdvisorRunner | null)[] = [createAdvisor(0,saved?.advisor), bot ? null : createAdvisor(1)];
@@ -134,7 +134,12 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
 
   restoreBeacons(saved?.beacons ?? []);
   if (saved) {
+    // Upgrade v1 saves from before the river map. Keep armies and economies.
+    const old=game.outposts;
     Object.assign(game, saved.game);
+    if(!saved.game.front) game.outposts=old;
+    applyBridges(game);
+    link(game);
     chosen.fill(true);
   }
   const room: Room = {
@@ -164,6 +169,7 @@ export function startMatch(room: Room) {
   const human = [false, false]; for (const m of room.members) human[m.player] = true;
   for (let i = 0; i < room.chosen.length; i++) if (human[i] && !room.chosen[i]) { seed(room.game, i, false); room.chosen[i] = true; }
   room.started = true;
+  if(room.bot)room.game.front.commands[1].leader=(["Vance","Reyes","Mercer"] as const)[room.game.seed%3];
   for (const m of room.members) DEV_SPAWN.forEach((t, i) => { // laid out in a grid out in the open, in front of the base
     const b = room.game.bases[m.player], dir = m.player === 0 ? -1 : 1;
     const x = Math.max(0, Math.min(GRID_W - 1, Math.round(b.x + ((i % 6) - 2.5) * 4 * GRID_SCALE)));
@@ -190,6 +196,7 @@ export function tickRoom(room: Room) {
     inventory[b]=Math.max(inventory[b],1);
     forgeUltimate(g,1,a,b);
   }
+  for(let p=0;p<2;p++) review(g,p,()=>computeVisibleState(g,p).units,room.bot&&p===1);
   step(g);
 
   // each human player's field general evaluates (event-gated); notices go only to that player
@@ -205,10 +212,10 @@ export function tickRoom(room: Room) {
   const dead = g.bases.find((b) => b.hp <= 0);
   if (dead) {
     room.over = true;
-    const winner = dead.owner === 0 ? 1 : 0;
+    const draw = g.bases.every(b => b.hp <= 0);
     for (const m of room.members) {
-      sendState(m.ws, g, m.player);
-      send(m.ws, { type: "gameover", won: m.player === winner });
+      sendState(m.ws, g, m.player, true);
+      send(m.ws, { type: "gameover", won: !draw && m.player !== dead.owner, draw });
     }
     return;
   }
@@ -228,6 +235,33 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   const g = room.game;
   const player = member.player;
 
+  const visible=()=>computeVisibleState(g,player).units;
+  if(msg.type==="commander"){
+    if(!Object.hasOwn(leaders,msg.name)||typeof msg.name!=="string")return;
+    const cmd=g.front.commands[player];
+    cmd.leader=msg.name;
+    g.players[player].fieldGeneral.label="Field Gen. "+cmd.leader;
+    sendOwnCamps(ws,g,player);
+    if(!cmd.order?.manual)issue(g,player,visible());
+    else cmd.nextReview=g.tick;
+    return;
+  }
+  if(msg.type==="front"){
+    const i=msg.index;
+    if(!room.started||!Number.isInteger(i))return;
+    let error="";
+    if(msg.action==="demolish"){
+      error=demolish(g,player,i);
+      if(!error)applyBridges(g);
+    } else if(msg.action==="strike")error=strike(g,player,i);
+    else if(msg.action==="auto"||((msg.action==="secure"||msg.action==="defend")&&g.outposts[i])){
+      g.players[player].rally=null;
+      if(msg.action==="auto")issue(g,player,visible());
+      else issue(g,player,visible(),msg.action==="defend"?"hold":"secure",i);
+    }
+    if(error)send(ws,{type:"notice",level:"error",text:error});
+    return;
+  }
   if (msg.type === "setBudget") {
     const camp = g.players[player].camps.find((c) => c.id === msg.camp);
     if (!camp) return;
@@ -251,7 +285,7 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
 
   if (msg.type === "build") {
     const stats = UNIT_STATS[msg.unit];
-    if (!stats || !stats.building) return; // buildings only
+    if (!stats || !stats.building||g.units.filter(u=>u.owner===player).length>=CAP) return; // buildings only
     const x = Math.round(msg.x), y = Math.round(msg.y);
     if (!(x >= 0 && x < GRID_W && y >= 0 && y < GRID_H)) return;
     if (!isPassable(x, y, g.seed, GRID_W, GRID_H)) {
@@ -324,8 +358,9 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   if (msg.type === "captureOutpost") {
     const a = g.outposts.find((a) => a.id === msg.id);
     if (!a || a.owner !== -1) return; // neutral only
-    g.players[player].rally = { x: a.x, y: a.y, until: g.tick + 40 * TICK_HZ }; // send forces to channel the capture
-    send(ws, { type: "notice", level: "info", text: `Capturing ${a.bonus.label} — a builder must channel on it for a few seconds.` });
+    g.players[player].rally=null;
+    issue(g,player,visible(),"secure",a.id-1);
+    send(ws,{type:"notice",level:"info",text:"Capture ordered · "+a.bonus.label});
     return;
   }
 
@@ -439,6 +474,11 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     const text = String(msg.text ?? "").trim();
     if (!text) return;
     const p = g.players[player];
+    if(tacticalWords.test(text)){
+      p.rally=null;
+      clearFieldOrder(g,player);
+      issue(g,player,visible(),text);
+    }
     p.advisor.prompt = appendMemory(p.advisor.prompt, text); room.advisors[player]?.resetGate(); // economy + production mix re-decide next tick
     p.fieldGeneral.prompt = appendMemory(p.fieldGeneral.prompt, text); room.runners[player]?.resetGate(); // field tactics re-decide next tick
     for (const camp of p.camps) camp.prompt = appendMemory(camp.prompt, text);

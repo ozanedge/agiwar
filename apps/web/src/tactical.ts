@@ -1,3 +1,5 @@
+import {burst,round} from "./ordnance";
+import {weaponOf,WEAPONS,duration} from "./weapons";
 import type {StateMsg} from "../../../shared/types";
 import {GRID_SCALE, UNIT_STATS} from "../../../shared/units";
 import {elevationAt} from "../../../shared/terrain";
@@ -10,9 +12,12 @@ export function tacticalMap(stage: HTMLElement) {
   canvas.hidden = true;
   stage.prepend(canvas);
   let last = -Infinity;
+  let previous:StateMsg|undefined;
+  type Shot=StateMsg["shots"][number];
+  const flights:{shot:Shot;start:number}[]=[];
   const own = "#50ffcf", enemy = "#ff5371";
   function draw(time:number, s:StateMsg, left:number, top:number, zoom:number) {
-    if (time-last < 50) return;
+    if (time-last < (flights.length?16:40)) return;
     last=time;
     const width=stage.clientWidth, height=stage.clientHeight;
     if (canvas.width!==width || canvas.height!==height) {
@@ -60,11 +65,41 @@ export function tacticalMap(stage: HTMLElement) {
       }
       if(u.hp<u.maxHp) ctx.fillRect(px-r,py-r-3,2*r*u.hp/u.maxHp,1.5);
     }
-    ctx.lineWidth=1.6;
-    for(const p of s.shots) {
-      ctx.strokeStyle=p.owner===s.you?"#ffdb80":"#ff866a";
-      ctx.beginPath();ctx.moveTo(x(p.ax,p.ay),y(p.ax,p.ay));ctx.lineTo(x(p.bx,p.by),y(p.bx,p.by));ctx.stroke();
+    // Use the same ordnance and flight times during a WebGL interruption.
+    // A snapshot can be drawn many times. Enqueue its shots just once.
+    if(s!==previous){
+      if(previous&&s.tick<previous.tick)flights.length=0;
+      for(const shot of s.shots)flights.push({shot,start:time});
+      if(flights.length>120)flights.splice(0,flights.length-120);
+      previous=s;
     }
+    for(let i=flights.length-1;i>=0;i--){
+      const {shot:p,start}=flights[i];
+      const kind=weaponOf(p.kind),w=WEAPONS[kind];
+      const cells=Math.max(Math.abs(p.bx-p.ax),Math.abs(p.by-p.ay));
+      const age=time-start,life=duration(w,cells),t=(age-life)/1000;
+      if(t>(w.boom?.94:.13)){flights.splice(i,1);continue;}
+      const ax=x(p.ax,p.ay),ay=y(p.ax,p.ay),bx=x(p.bx,p.by),by=y(p.bx,p.by);
+      const padding=160*zoom;
+      if(left+Math.max(ax,bx)*zoom< -padding||left+Math.min(ax,bx)*zoom>width+padding||
+         top+Math.max(ay,by)*zoom< -padding||top+Math.min(ay,by)*zoom>height+padding)continue;
+      const scale=Math.max(.78,(p.scale??1));
+      if(t>=0){
+        if(w.boom)burst(ctx,bx,by,10*scale*w.boom,t,ax+by);
+        else round(ctx,bx-3,by+2,bx,by,1,0,.6,"shot",false);
+      }else if(w.beam){
+        ctx.save();ctx.globalCompositeOperation="lighter";ctx.globalAlpha=1-age/life;
+        ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);
+        ctx.strokeStyle="#"+w.tracer.toString(16).padStart(6,"0");
+        ctx.lineWidth=(w.beamW??1)*3;ctx.stroke();
+        ctx.strokeStyle="white";ctx.lineWidth=w.beamW??1;ctx.stroke();ctx.restore();
+      }else{
+        const motor=kind==="rocket"||kind==="mlrs"||kind==="missile";
+        round(ctx,ax,ay,bx,by,age/life,w.arc,Math.max(.62,w.width*.48)*scale,
+          kind==="missile"?"ion":motor?"motor":"shot",motor||w.arc>10);
+      }
+    }
+    ctx.lineWidth=1.6;
     if(s.rally) {
       ctx.strokeStyle=own;ctx.beginPath();
       ctx.arc(x(s.rally.x,s.rally.y),y(s.rally.x,s.rally.y),14,0,Math.PI*2);ctx.stroke();

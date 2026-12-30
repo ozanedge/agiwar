@@ -1,0 +1,146 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+
+// These are unit tests with DOM and canvas spies. No rendering device is needed.
+test("operations controls issue real commands and the timeline seeks recorded states",async()=>{
+  const built=await build({stdin:{resolveDir:process.cwd(),contents:
+    "export {draft} from './apps/web/src/staff'; export {operations} from './apps/web/src/operations'; export * from './shared/front';"},
+    bundle:true,loader:{".css":"empty"},format:"esm",write:false});
+  const {draft,operations,depots,newFront,plan}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const ids=new Map(),noop=()=>{},get=id=>ids.get(id);
+  let draws=0;
+  class Element{
+    children=[];value="";style={};textContent="";classList={toggle:noop};matches=new Map();
+    set id(id){this.name=id;ids.set(id,this);}
+    get id(){return this.name;}
+    set innerHTML(html){for(const m of html.matchAll(/\bid="([^"]+)"/g))new Element().id=m[1];}
+    insertAdjacentHTML(where,html){this.innerHTML=html;}
+    setAttribute(k,v){this[k]=v;}
+    replaceChildren(){this.children=[];}
+    appendChild(el){this.children.push(el);}
+    prepend(el){this.children.unshift(el);}
+    addEventListener(){} remove(){} after(){} click(){this.onclick();}
+    showModal(){this.open=true;} close(){this.open=false;}
+    querySelector(key){if(!this.matches.has(key))this.matches.set(key,new Element());return this.matches.get(key);}
+    querySelectorAll(){return this.children;}
+    strokes=new Set();
+    getContext(){
+      return this.context??=new Proxy({
+        createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+        createRadialGradient:()=>({addColorStop:noop}),
+        createLinearGradient:()=>({addColorStop:noop}),
+        stroke:()=>{this.strokes.add(this.context.strokeStyle);draws++;}
+      },{get:(t,k)=>t[k]??noop});
+    }
+  }
+  for(const id of ["title","stage","order-input","endscreen","controls","left","right"])new Element().id=id;
+  Object.assign(get("stage"),{clientWidth:750,clientHeight:500});
+  const windowMock=new Element();
+  globalThis.document={getElementById:get,createElement:()=>new Element(),body:new Element(),addEventListener:noop};
+  globalThis.window=windowMock;
+  try{
+    const commands=[],shown=[];
+    let camera={x:0,y:0,zoom:1};
+    const ctrl=operations(get("stage"),c=>commands.push(c),()=>camera,c=>camera=c,(s,seek)=>shown.push([s.tick,seek]));
+    const f=newFront(3),posts=depots(),cmd=f.commands[0];
+    cmd.order=plan(posts,[],f.bridges,0,cmd,0,"Distract east, then flank west and attack HQ");
+    const unit={owner:0,x:244,y:720,unit:"tank"};
+    const s={tick:0,seed:3,you:0,resources:450,gridW:520,gridH:800,units:[unit],shots:[],deaths:[],bases:[{x:260,y:780,owner:0,hp:1,maxHp:500}],outposts:posts,
+      front:{...f,command:cmd,strength:1,isolated:0}};
+    assert.match((await draft(s,"Increase our income")).text,/Oil/);
+    const local={availability:async()=>"available",create:async()=>({prompt:async()=>"[5,1]",destroy:noop})};
+    assert.equal((await draft(s,"Take their resources",local)).text,"Secure West Oil then Attack HQ");
+    const invalid={...local,create:async()=>({prompt:async()=>"[-1]",destroy:noop})};
+    assert.equal((await draft(s,"Protect HQ",invalid)).text,"Defend HQ");
+    ctrl.receive(structuredClone(s));
+    assert.match(get("control-score").textContent,/HQ 1%.*0\/8 linked/);
+    // Connect both armies to HQ and keep the remaining roads inactive.
+    Object.assign(posts[0],{owner:1,linked:true});
+    Object.assign(posts[6],{owner:0,linked:true});
+    ctrl.receive(structuredClone(s));
+    ctrl.frame(0,true);
+    ctrl.frame(40,false);
+    const field=get("stage").children.find(el=>el.className==="war-effects");
+    get("ops-open").click();
+    // Supply links, the planned advance and the diversion belong only on the full map.
+    for(const ink of ["#43ffcf","#ff645f","#a6c9dc","#f0efff","#cda2ff"]){
+      assert.ok(get("atlas").strokes.has(ink),"Operations shows route "+ink);
+      assert.ok(!get("overview").strokes.has(ink),"minimap omits route "+ink);
+      assert.ok(!field.strokes.has(ink),"battlefield omits route "+ink);
+    }
+    assert.equal(get("operations").open,true);
+    assert.equal(get("places").children.length,10);
+    get("places").children[1].click();
+    get("op-action").click();get("op-bomb").click();
+    get("places").children[9].click();get("op-action").click();
+    assert.deepEqual(commands,[{type:"front",action:"secure",index:1},{type:"front",action:"strike",index:1},{type:"front",action:"demolish",index:1}]);
+    assert.equal(get("operations").open,true);
+    const launched=structuredClone(s);
+    launched.tick=2;
+    launched.front.flights.push({origin:{x:260,y:780},x:378,y:144,owner:0,start:1,end:81,stopped:false});
+    ctrl.receive(launched);
+    assert.equal(get("operations").open,false,"accepted air raid reveals the battlefield");
+    assert.equal(get("director").textContent,"Following");
+    ctrl.frame(80,false);
+    assert.ok(camera.zoom>1);
+    get("director").click();
+    assert.equal(get("director").textContent,"Director");
+    get("director").click();
+    ctrl.frame(100,false);
+    assert.notEqual(camera.x,0);
+    s.tick=40;s.front.command.reports=[{x:144,y:312,weight:5,tick:40,text:"West Bridge destroyed"}];
+    s.front.weather={night:1,rain:true};
+    s.front.flights=launched.front.flights;
+    s.deaths.push({kind:"tank",x:170,y:240});
+    ctrl.receive(structuredClone(s));ctrl.frame(300,false);
+    assert.ok(draws>0);
+    s.tick=100;s.front.flights=[];ctrl.receive(structuredClone(s));ctrl.results();
+    get("endscreen").querySelector(".endbtns").children[0].click();
+    assert.deepEqual(shown.at(-1),[0,true]);
+    get("scrub").value="45";get("scrub").oninput();
+    assert.deepEqual(shown.at(-1),[40,true]);
+    get("reel-next").click();
+    assert.equal(shown.at(-1)[0],2,"nearest recorded frame before the highlight lead-in");
+    get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
+    assert.equal(get("controls").inert,false);
+  }finally{delete globalThis.document;delete globalThis.window;}
+});
+
+test("strategic artillery and air intercepts have one timed impact, even between snapshots",async()=>{
+  const built=await build({entryPoints:["apps/web/src/warfx.ts"],bundle:true,format:"esm",write:false});
+  const {recordImpact}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const s={tick:22,bases:[],deaths:[],front:{command:{reports:[{x:6,y:8,text:"Air defense intercepted the bomber",tick:21,weight:4}]},
+    flights:[{shell:true,start:21,end:40,x:11,y:45}]}};
+  const impacts=[];
+  recordImpact(s,impacts,20);
+  s.tick=24;recordImpact(s,impacts,22);
+  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,106]]);
+});
+
+test("each bomber route uses the matching view, frames the drop and cancels its ground impact on interception",async()=>{
+  const built=await build({stdin:{resolveDir:process.cwd(),contents:
+    "export * from './apps/web/src/airraid';export * from './apps/web/src/warfx';export * from './shared/front'"},
+    bundle:true,format:"esm",write:false});
+  const api=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const project=p=>[(p.x-p.y)*4.5,(p.x+p.y)*2.25];
+  for(const owner of [0,1])for(const [i,post] of api.depots().entries()){
+    const f={owner,start:2,end:82,origin:api.hq(owner),x:post.x,y:post.y,stopped:false};
+    assert.equal(api.bearing(f).frame,8*owner+i);
+    for(const [w,h] of [[380,410],[960,700]])for(let t=68;t<=82;t++){
+      const cam=api.raidCamera(f,t,project,w,h);
+      const [x,y]=project(f);
+      assert.ok(Math.abs(x*cam.zoom+cam.x-w/2)<w/2);
+      assert.ok(Math.abs(y*cam.zoom+cam.y-h/2)<h/2);
+    }
+    const marks=[],s={tick:4,bases:[],deaths:[],front:{flights:[f],command:{reports:[]}}};
+    api.recordImpact(s,marks,2);
+    const locked={...f,...api.flyingAt(f,58),end:58,stopped:true,battery:{x:250,y:400}};
+    assert.equal(api.bearing(locked).frame,api.bearing(f).frame);
+    s.tick=46;s.front.flights=[locked];api.recordImpact(s,marks,44);
+    s.tick=58;s.front.flights=[];
+    s.front.command.reports=[{x:locked.x,y:locked.y,tick:58,weight:4,text:"Air defense intercepted the bomber"}];
+    api.recordImpact(s,marks,56);
+    assert.deepEqual(marks.map(m=>[m.tick,m.lift]),[[58,api.altitude]]);
+  }
+});

@@ -3,20 +3,22 @@ import {build as vite} from 'vite';
 import {existsSync} from 'node:fs';
 import {mkdir,readFile,readdir,writeFile,cp} from 'node:fs/promises';
 import {gzipSync} from 'node:zlib';
+const release = 'v9';
+const page = async path => (await readFile(path,'utf8')).replaceAll('{{release}}',release);
 const files = {};
 await vite({root:'apps/web',logLevel:'error',build:{emptyOutDir:true}});
-files['/play']=['text/html; charset=utf-8',await readFile('apps/web/dist/index.html','utf8')];
+files['/play']=['text/html; charset=utf-8',await page('apps/web/dist/index.html')];
 for (const dir of ['assets','units']) {
   for (const name of await readdir('apps/web/dist/'+dir)) {
     const path='/'+dir+'/'+name;
-    const type={js:'text/javascript',webp:'image/webp',json:'application/json'}[name.split('.').at(-1)];
+    const type={css:'text/css; charset=utf-8',js:'text/javascript',webp:'image/webp',json:'application/json'}[name.split('.').at(-1)];
     if (!type) throw Error('Missing media type '+path);
     files[path]=[type, await readFile('apps/web/dist'+path,type==='image/webp'?'base64':'utf8')];
   }
 }
 const engine=await bundle({entryPoints:['server/src/browser.ts'],bundle:true,platform:'browser',target:'es2022',define:{'process.env':'{}'},minify:true,write:false});
 files['/battle.js']=['text/javascript',engine.outputFiles[0].text];
-const invite=await readFile('worker/invite.html','utf8');
+const invite=await page('worker/invite.html');
 const src=await readFile('worker/index.js','utf8');
 const worker=src+'\nexport default app('+JSON.stringify(files)+','+JSON.stringify(invite)+');\n';
 await mkdir('dist/server',{recursive:true});

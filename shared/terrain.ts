@@ -1,5 +1,6 @@
 // Single source of truth for terrain. Deterministic from (seed, grid size), so the
 // server (movement/placement passability) and the client (rendering) always agree.
+import { BRIDGES, RIVER } from "./front.js";
 import { GRID_SCALE } from "./units.js";
 export type TerrainKind = "water" | "sand" | "grass" | "highland" | "rock";
 
@@ -58,6 +59,15 @@ export function baseSpots(W: number, H: number) {
  *  rolling continent + aggressive ridged mountain RANGES + medium-frequency roughness for variety,
  *  with a flattened, blended plateau around each base so spawns and a march lane stay clear. */
 export function heightAt(gx: number, gy: number, seed: number, W: number, H: number): number {
+  // The river valley is shared by both renderers and the path finder.
+  // Its raised approaches keep all eight objectives reachable on every seed.
+  const bank=Math.abs(gy-RIVER);
+  const road=Math.min(Math.abs(gx-BRIDGES[0]),Math.abs(gx-BRIDGES[1]),Math.abs(gx-BRIDGES[2]));
+  if(bank<=12)return road<=12?.425:.28;
+  const lateral=Math.min(Math.abs(gy-144),Math.abs(gy-312),Math.abs(gy-486),Math.abs(gy-654));
+  const avenue=Math.min(road, gx>=130&&gx<=395?lateral:Infinity);
+  const lane=Math.min(avenue,bank-12);
+  if(lane<=13&&gy>=110&&gy<=690)return .425;
   let h = fbm(gx / NOISE_SCALE, gy / NOISE_SCALE, seed); // rolling continent (water ↔ land)
   // mountain ranges: ridged spine gated by a low-frequency belt mask → tall, coherent chains
   // mountain ranges: rarer (higher belt threshold) and lower (smaller gain + cap) so most of the
@@ -77,6 +87,8 @@ export function heightAt(gx: number, gy: number, seed: number, W: number, H: num
     if (d < innerR) return PLATEAU; // flat, passable, elevated home
     if (d < outerR) { const t = (d - innerR) / (outerR - innerR); return h * t + PLATEAU * (1 - t); }
   }
+  const edge=Math.max(lane,110-gy,gy-690);
+  if(edge<56){const t=Math.max(0,(edge-13)/43);h=.425+(h-.425)*t;}
   return h;
 }
 
@@ -108,6 +120,7 @@ export function terrainAt(gx: number, gy: number, seed: number, W: number, H: nu
     const sy = Math.abs(heightAt(gx, gy + D, seed, W, H) - heightAt(gx, gy - D, seed, W, H));
     if (Math.max(sx, sy) / (2 * D) > CLIFF_SLOPE) { cliff = true; passable = false; }
   }
+  if(Math.abs(gy-RIVER)<=18 && BRIDGES.some(x=>Math.abs(gx-x)<=12)){passable=true;cliff=false;}
   return { kind, height: h, elev: elevFromHeight(h), passable, cliff, micro };
 }
 
