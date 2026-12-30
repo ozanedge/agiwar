@@ -10,7 +10,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
   const {draft,operations,depots,newFront,plan}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
   const ids=new Map(),noop=()=>{},get=id=>ids.get(id);
   let draws=0;
-  const ctx=new Proxy({createRadialGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
+  const ctx=new Proxy({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),createRadialGradient:()=>({addColorStop:noop}),stroke:()=>draws++},
      {get:(t,k)=>t[k]??noop});
   class Element{
     children=[];value="";style={};textContent="";classList={toggle:noop};matches=new Map();
@@ -40,7 +40,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
     const f=newFront(3),posts=depots(),cmd=f.commands[0];
     cmd.order=plan(posts,[],f.bridges,0,cmd,0,"Distract east, then flank west and attack HQ");
     const unit={owner:0,x:244,y:720,unit:"tank"};
-    const s={tick:0,seed:3,you:0,resources:450,gridW:520,gridH:800,units:[unit],shots:[],deaths:[],bases:[],outposts:posts,
+    const s={tick:0,seed:3,you:0,resources:450,gridW:520,gridH:800,units:[unit],shots:[],deaths:[],bases:[{x:260,y:780,owner:0,hp:1,maxHp:500}],outposts:posts,
       front:{...f,command:cmd,strength:1,isolated:0}};
     assert.match((await draft(s,"Increase our income")).text,/Oil/);
     const local={availability:async()=>"available",create:async()=>({prompt:async()=>"[5,1]",destroy:noop})};
@@ -48,6 +48,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
     const invalid={...local,create:async()=>({prompt:async()=>"[-1]",destroy:noop})};
     assert.equal((await draft(s,"Protect HQ",invalid)).text,"Defend HQ");
     ctrl.receive(structuredClone(s));
+    assert.match(get("control-score").textContent,/HQ 1%.*0\/8 linked/);
     get("ops-open").click();
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
@@ -75,4 +76,15 @@ test("operations controls issue real commands and the timeline seeks recorded st
     get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
     assert.equal(get("controls").inert,false);
   }finally{delete globalThis.document;delete globalThis.window;}
+});
+
+test("strategic artillery and air intercepts have one timed impact, even between snapshots",async()=>{
+  const built=await build({entryPoints:["apps/web/src/warfx.ts"],bundle:true,format:"esm",write:false});
+  const {recordImpact}=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
+  const s={tick:22,bases:[],deaths:[],front:{command:{reports:[{x:6,y:8,text:"Air defense intercepted the bomber",tick:21,weight:4}]},
+    flights:[{shell:true,start:21,end:40,x:11,y:45}]}};
+  const impacts=[];
+  recordImpact(s,impacts,20);
+  s.tick=24;recordImpact(s,impacts,22);
+  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,65]]);
 });

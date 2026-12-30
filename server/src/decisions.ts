@@ -33,8 +33,13 @@ export function createDecisionRunner(player: number): DecisionRunner {
   const resolve = (g: GameState, key: string, auto: boolean, log: (t: string) => void, refresh: () => void) => {
     if (!pending) return;
     const opt = pending.opts[key] ?? pending.opts[pending.defaultKey];
-    opt?.run();
-    log(`▸ ${opt?.label ?? "Hold"}${auto ? " (auto)" : ""}`);
+    // The campaign already defends a threatened HQ and releases the troops
+    // when it is safe. Only an explicit choice should pin them there forever.
+    if(auto&&pending.tag==="threat")log("▸ HQ defense left to the commander (auto)");
+    else {
+      opt?.run();
+      log(`▸ ${opt?.label ?? "Hold"}${auto ? " (auto)" : ""}`);
+    }
     refresh(); // surface any new active field tactic (and camp changes) in the commander cards
     pending = null;
   };

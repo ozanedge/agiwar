@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:
-  "export * from './shared/front'; export * from './server/src/campaign'; export * from './server/src/sim'; export {session} from './server/src/session';"},
+  "export * from './shared/front';export {createDecisionRunner} from './server/src/decisions'; export * from './server/src/campaign'; export * from './server/src/sim'; export {session} from './server/src/session';"},
   bundle:true,format:"esm",define:{"process.env":"{}"},write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
-const {network,demolish,applyBridges,afterTick,beforeTick,link,issue,review,plan,newFront,depots,climate,GOAL}=api;
+const {network,demolish,applyBridges,afterTick,beforeTick,link,issue,review,plan,newFront,depots,climate}=api;
 const setup=async(seed=732)=>{
   const events=[];
   const match=api.session(seed,10000,0,true,m=>{if(m.type!=="state")events.push(m)});
@@ -100,22 +100,56 @@ test("darkness reduces vision, rain affects accuracy and movement, the cycle is 
   assert.ok(dark.accuracy<dry.accuracy&&dark.vision<dry.vision&&dark.speed<dry.speed);
   assert.deepEqual(climate(19800,1),dry);
 });
-test("large armies escalate point scoring with no wipe, tied matches play on",async()=>{
+test("losing all territory with one HP left and a full battlefield cannot end a game",async()=>{
   const {match,g,events}=await setup();
-  g.outposts[6].owner=0;g.outposts[0].owner=1;
+  for(const a of g.outposts)a.owner=1;
   for(let i=g.units.length;i<400;i++)api.spawnUnit(g,i%2,null,"turret",{x:30+i%16*28,y:80+Math.floor(i/16)*23});
   assert.equal(g.units.length,2*api.CAP);
-  g.front.score=[GOAL-1,GOAL-1];g.tick=9;
+  // Even an old checkpoint with a decisive control lead cannot award victory.
+  Object.assign(g.front,{score:[0,12000],victory:1,rate:3});
+  g.bases[0].hp=1;
+  g.tick=5999;
   await match.advance(100);
-  assert.equal(g.front.rate,3);
-  assert.deepEqual(g.front.score,[GOAL+2,GOAL+2]);
   assert.equal(match.room.over,false);
   assert.equal(g.units.length,2*api.CAP);
-  g.outposts[7].owner=0;
-  await match.advance(1100,10);
-  assert.ok(match.room.over);
+  assert.equal(g.bases[0].hp,1);
+  assert.ok(!events.some(m=>m.type==="gameover"));
+});
+test("only a destroyed HQ ends the match, including simultaneous destruction",async()=>{
+  for(const [home,enemy,won,draw] of [[0,90,false,false],[90,0,true,false],[0,0,false,true]]){
+    const {match,g,events}=await setup();
+    g.bases[0].hp=home;g.bases[1].hp=enemy;
+    await match.advance(300);
+    assert.equal(match.room.over,true);
+    assert.deepEqual(events.filter(m=>m.type==="gameover"),[{type:"gameover",won,draw}]);
+  }
+});
+test("a short-range attacker closes the final seven cells and destroys an undefended HQ",async()=>{
+  const {match,g,events}=await setup();
+  g.units.length=0;
+  const base=g.bases[1];
+  base.hp=1;
+  api.spawnUnit(g,0,"aggressive","gunner",{x:base.x,y:base.y+7});
+  const order=issue(g,0,g.units,"Attack HQ");
+  order.phase=order.route.length-1;
+  await match.advance(10000,100);
+  assert.ok(base.hp<=0);
   assert.ok(events.some(m=>m.type==="gameover"&&m.won));
-  assert.ok(g.bases.every(b=>b.hp>0));
+});
+test("reviewing a siege keeps units across the river heading for the HQ",async()=>{
+  const {g}=await setup();
+  for(const a of g.outposts)a.owner=0;
+  link(g);
+  const op=issue(g,0,[]);
+  assert.equal(op.focus,-3);
+  op.phase=op.route.length-1;
+  g.tick+=600;
+  review(g,0,()=>[],false);
+  assert.equal(g.front.commands[0].order.phase,op.route.length-1);
+  const attacker=g.units.find(u=>u.owner===0);
+  attacker.camp="defensive";attacker.id=5;
+  g.outposts[0].hp--;
+  assert.deepEqual(api.destination(g,attacker),api.hq(1));
 });
 test("a connected artillery post fires only at observed hostiles",async()=>{
   const {g}=await setup();
@@ -129,4 +163,23 @@ test("a connected artillery post fires only at observed hostiles",async()=>{
   const hp=enemy.hp;
   g.tick+=19;beforeTick(g);
   assert.ok(enemy.hp<hp);
+});
+
+test("an unanswered threat alert cannot lock a whole army on defense",async()=>{
+  const {g}=await setup();
+  const decision=api.createDecisionRunner(0);
+  let prompt;
+  g.bases[0].hp=100;
+  const reviewAt=tick=>{
+    g.tick=tick;
+    decision.maybe(g,msg=>{prompt=msg},()=>{},()=>{});
+  };
+  reviewAt(100);
+  assert.ok(prompt.options.some(o=>o.key==="hold"));
+  reviewAt(100+prompt.expiresInSec*10);
+  assert.equal(g.players[0].fieldOrder,null);
+  const manual=api.createDecisionRunner(0);
+  manual.maybe(g,msg=>{prompt=msg},()=>{},()=>{});
+  manual.answer(g,prompt.id,"hold",()=>{},()=>{});
+  assert.equal(g.players[0].fieldOrder.kind,"defend");
 });

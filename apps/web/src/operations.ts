@@ -1,4 +1,4 @@
-import {BOMB_COST,CAP,DEMO_COST,GOAL,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,flank,hq,leaders,plan,tacticalWords,timeCode,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,connections,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -10,7 +10,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   const fx=warFX(stage);
   const bar=document.createElement("div");
   bar.id="warbar";
-  bar.innerHTML='<button id="ops-open" title="Open the operations map (M)">Operations</button><button id="control-score" title="Race to 1,200 control or destroy HQ"></button><span id="conditions"></span><button id="director" title="Follow the biggest battles (C)">Director</button><button id="home-camera" title="Focus your HQ (H)">HQ</button>';
+  bar.innerHTML='<button id="ops-open" title="Open the operations map (M)">Operations</button><button id="control-score" title="HQ health and connected supply sites"></button><span id="conditions"></span><button id="director" title="Follow the biggest battles (C)">Director</button><button id="home-camera" title="Focus your HQ (H)">HQ</button>';
   $("title").after(bar);
   stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button>');
   const dialog=document.createElement("dialog");
@@ -27,7 +27,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p id="op-style"></p><div id="op-phase"></div><p id="op-path"></p>
     <div class="ops-row"><button id="op-flank">Feint & flank</button><button id="op-cut">Cut supply</button><button id="op-auto">Auto</button></div>
     <p id="op-units"></p><div id="reports"></div></div>
-    <details><summary>Battle rules</summary><p>Break their HQ or lead at 1,200 points. Each site connected to your HQ earns 1 point per second. Scoring doubles after 3 minutes and triples after 5 minutes or at 320 units. Ties play on.</p>
+    <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>White dashes show the main route. Purple marks the diversion. Double-click the battlefield for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ.</p></details>
@@ -179,8 +179,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   function update(){
     const s=state;if(!s)return;
     const f=s.front,p=s.you,cmd=f.command;
-    const score=f.score[p]+" / "+GOAL+"   ·   "+f.score[1-p]+" enemy";
-    $("control-score").textContent=score+"   ×"+f.rate;
+    const home=s.bases.find(b=>b.owner===p);
+    const hp=home?Math.max(0,Math.ceil(100*home.hp/home.maxHp))+"%":"—";
+    const supplied=s.outposts.filter(a=>a.owner===p&&a.linked).length;
+    const status="HQ "+hp+"   ·   "+supplied+"/"+s.outposts.length+" linked";
+    $("control-score").textContent=status;
     $("conditions").textContent=timeCode(s.tick)+"  "+f.weather.light+(f.weather.rain?" / Rain":"");
     $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
     const op=preview??cmd.order;
@@ -189,7 +192,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     drawMap(s,mini,false);
     if(!dialog.open)return;
     drawMap(s,atlas,true);
-    $("op-score").textContent=score+"   ·   "+f.rate+"× control   ·   "+s.resources+" credits";
+    $("op-score").textContent=status+"   ·   "+s.resources+" credits";
     const node=s.outposts[selected];
     const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;
     bomb.hidden=!node;
@@ -218,7 +221,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     state=s;stamp=performance.now();
     if(s.seed!==seed)buildMap(s);
     if(s.tick>lastRecorded){
-      recordImpact(s,marks);
+      recordImpact(s,marks,lastRecorded);
       // Archive fog-filtered frames only. Thin older samples in very long matches.
       frames.push(s);
       if(frames.length>2000)frames.splice(0,1500,...frames.slice(0,1500).filter((_,i)=>i%2===0));
@@ -228,6 +231,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       if(s.deaths.length>=2&&s.tick-(highlights.at(-1)?.tick??-60)>50){
         const d=s.deaths[0];highlights.push({x:d.x,y:d.y,text:"Engagement",weight:3,tick:s.tick});
       }
+      if(highlights.length>400)highlights.splice(0,highlights.length-400);
       lastRecorded=s.tick;
     }else if(s.tick===lastRecorded) frames[frames.length-1]=s;
     previewText();update();
@@ -276,7 +280,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const el=$("endscreen");
     const s=state!;
     const text=document.createElement("div");text.className="result-stats";
-    text.textContent=timeCode(s.tick)+"   ·   "+s.front.score[s.you]+" to "+s.front.score[1-s.you]+" control   ·   "+s.front.command.lost+" units lost";
+    text.textContent=timeCode(s.tick)+"   ·   "+s.front.command.kills+" kills   ·   "+s.front.command.lost+" units lost";
     el.querySelector(".end2")!.after(text);
     const review=document.createElement("button");
     review.textContent="Watch replay";review.onclick=()=>replay(true);
@@ -302,7 +306,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       if(target)focus(target,state.shots.length>0?1.3:.92,1-Math.exp(-dt/400));
     }
     const c=camera();
-    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,playing?position-state.tick:Math.min(1.99,Math.max(0,(ms-stamp)/100)));
+    fx(ms,state,c.x,c.y,c.zoom,marks,preview??state.front.command.order,tactical,playing?position-state.tick:Math.min(over?34:1.99,Math.max(0,(ms-stamp)/100)));
   }
   return {frame,receive,results,choose,notice:(text:string)=>{if(dialog.open)$("op-result").textContent=text;}};
 }

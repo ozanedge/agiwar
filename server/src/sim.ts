@@ -914,10 +914,18 @@ function decide(g: GameState, u: UnitState) {
   // Execute the current maneuver. Retain self-defense and the unit's retreat policy.
   const waypoint=destination(g,u);
   if(waypoint && u.hp/u.maxHp>=spec.retreatHealthPct){
+    // The loose arrival radius for a rally can exceed a rifle's range.
+    // Close the last few cells and fire when the actual objective is the HQ.
+    const hq=g.bases[1-u.owner];
+    const assault=!isScout&&!stats.airOnly&&waypoint.x===hq.x&&waypoint.y===hq.y;
+    if(assault&&hq.hp>0&&reachTo(u,hq)<=range){
+      atk({x:hq.x,y:hq.y,owner:hq.owner,ref:hq});
+      return;
+    }
     const foe=!isScout?nearestEnemy(g,u):null;
     if(foe&&reachTo(u,foe)<=range){atk(foe);return;}
     if(foe&&dist(foe,waypoint)<45&&reachTo(u,foe)<range+28){mv(foe.x,foe.y);return;}
-    if(dist(u,waypoint)>(fly?16:7))mv(waypoint.x,waypoint.y);
+    if(assault||dist(u,waypoint)>(fly?16:7))mv(waypoint.x,waypoint.y);
     else if(fly)roam();
     return;
   }

@@ -210,13 +210,12 @@ export function tickRoom(room: Room) {
 
   // win check
   const dead = g.bases.find((b) => b.hp <= 0);
-  if (dead || g.front.victory!==null) {
+  if (dead) {
     room.over = true;
-    const winner = dead ? 1-dead.owner : g.front.victory;
-    if(dead)g.front.victory=null;
+    const draw = g.bases.every(b => b.hp <= 0);
     for (const m of room.members) {
-      sendState(m.ws, g, m.player);
-      send(m.ws, { type: "gameover", won: m.player === winner });
+      sendState(m.ws, g, m.player, true);
+      send(m.ws, { type: "gameover", won: !draw && m.player !== dead.owner, draw });
     }
     return;
   }

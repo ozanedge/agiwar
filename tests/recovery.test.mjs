@@ -30,19 +30,29 @@ test('the independent map draws movement and fire without WebGL',async()=>{
   const positions=[],shots=[];
   const ctx=new Proxy({
     translate:(x,y)=>positions.push([x,y]),
-    stroke(){ if(this.strokeStyle==='#ffdb80') shots.push(true); }
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    drawImage(sprite){if(sprite.width===192)shots.push(positions.at(-1));}
   },{get:(obj,key)=>obj[key]??(()=>{})});
   globalThis.document={createElement:()=>({style:{},getContext:()=>ctx})};
   const map=tacticalMap({clientWidth:640,clientHeight:480,prepend(){}});
-  const state={you:0,gridW:520,gridH:800,seed:135,bases:[],outposts:[],
+  let state={tick:0,you:0,gridW:520,gridH:800,seed:135,bases:[],outposts:[],
     units:[{unit:'tank',owner:0,x:50,y:45,dx:1,dy:0,hp:20,maxHp:20}],shots:[]};
   map.draw(0,state,0,0,1);
+  state=structuredClone(state);state.tick=1;
   state.units[0].x++;
-  state.shots.push({ax:51,ay:45,bx:60,by:70,owner:0});
+  state.shots.push({kind:"tank",ax:51,ay:45,bx:60,by:70,owner:0});
   map.draw(100,state,0,0,1);
-  assert.equal(positions.length,2);
+  assert.equal(positions.length,3);
   assert.notDeepEqual(positions[0],positions[1]);
   assert.equal(shots.length,1);
+  map.draw(180,state,0,0,1);
+  assert.equal(shots.length,2);
+  assert.notDeepEqual(shots[0],shots[1],"the projectile moves independently of the snapshot");
+  map.draw(360,state,0,0,1);
+  assert.ok(shots.length>3,"the impact emits sparks");
+  const expired=shots.length;
+  map.draw(2000,state,0,0,1);
+  assert.equal(shots.length,expired,"an old shot does not fire again");
   delete globalThis.document;
 });
 test('a solo reload restores a playable army and the same map from a compact checkpoint',async()=>{

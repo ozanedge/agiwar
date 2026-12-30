@@ -204,6 +204,7 @@ export interface FieldLog {
 export interface GameOver {
   type: "gameover";
   won: boolean;
+  draw: boolean;
 }
 
 /** Sent once on connect: prompt the player to pick a one-per-match army doctrine (build identity).

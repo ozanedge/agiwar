@@ -4,6 +4,7 @@
 //   ground — scorch marks + dust rings (under units)
 //   smoke  — smoke, dust, dirt (normal blend, above units)
 //   glow   — fire, flashes, tracers, sparks, beams (ADDITIVE — reads as emitted light)
+import { ordnance } from "./ordnance";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 
 const TAU = Math.PI * 2;
@@ -22,7 +23,7 @@ function ramp(r: number[], t: number): number {
 export const RAMP = {
   fire: [0, 0xfff2c0, 0.1, 0xffc260, 0.3, 0xf07a22, 0.55, 0xa8401a, 0.8, 0x4a3328, 1, 0x3a3430],
   hot: [0, 0xffffff, 0.2, 0xfff0a0, 0.6, 0xffa030, 1, 0xc0400f],
-  smoke: [0, 0x8a8076, 0.35, 0x625b54, 1, 0x4a4641],
+  smoke: [0, 0xff9858, 0.14, 0x7c6767, 0.46, 0xa6a0ab, 1, 0xe3e4eb],
   whiteSmoke: [0, 0xd8d6d0, 1, 0x9c9a95],
   dust: [0, 0xa8946e, 1, 0x7a6c54],
   plasma: [0, 0xffffff, 0.2, 0xbfe8ff, 0.6, 0x4fa8ff, 1, 0x1a3a90],
@@ -65,7 +66,11 @@ function buildTextures() {
     for (const [o, c] of stops) g.addColorStop(o, c);
     ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
   });
+  const art=ordnance();
   return {
+    tracer:Texture.from(art.shot),motor:Texture.from(art.motor),ion:Texture.from(art.ion),
+    flame:art.flame.map(image=>Texture.from(image)),
+    ash:art.cloud.map(image=>Texture.from(image)),
     glow: radial([[0, "rgba(255,255,255,1)"], [0.2, "rgba(255,255,255,0.7)"], [0.5, "rgba(255,255,255,0.18)"], [1, "rgba(255,255,255,0)"]]),
     dot: radial([[0, "rgba(255,255,255,1)"], [0.35, "rgba(255,255,255,0.9)"], [0.6, "rgba(255,255,255,0.25)"], [1, "rgba(255,255,255,0)"]]),
     // horizontal capsule streak — tracers and sparks (stretched along velocity)
@@ -134,6 +139,7 @@ interface Beam { kind: "laser" | "rail" | "tesla"; x1: number; y1: number; x2: n
 interface Emitter { x: number; y: number; t0: number; life: number; size: number; next: number; kind: "burn" | "smolder" }
 
 const MAX_PARTS = 2600;
+const cooling = [0,0xffffff,.38,0xfff9d5,.64,0xf89565,.82,0x8a5555,1,0x343345];
 export class Fx {
   ground = new Container(); smoke = new Container(); fire = new Container(); glow = new Container(); beamG = new Graphics();
   private parts: Part[] = [];
@@ -166,7 +172,8 @@ export class Fx {
   give(s: Sprite, layer: Layer = "glow") { s.visible = false; s.parent?.removeChild(s); this.pool[layer].push(s); }
 
   part(o: PartOpts): Part | null {
-    if (this.parts.length >= MAX_PARTS) return null;
+    // Reserve space for impacts and muzzle flashes during prolonged volleys.
+    if (this.parts.length >= MAX_PARTS || (this.parts.length >= MAX_PARTS-240 && o.layer==="smoke")) return null;
     const layer = o.layer ?? "glow";
     const s = this.pool[layer].pop() ?? new Sprite();
     s.texture = o.tex; s.anchor.set(o.tex === this.T.muzzle ? 0 : 0.5, 0.5); s.visible = true;
@@ -187,7 +194,7 @@ export class Fx {
     s.position.set(p.x, p.y - p.z);
     if (p.stretch > 0) { // align to (screen) velocity and stretch with speed — sparks, tracers
       const vx = p.vx, vy = p.vy - p.vz, sp = Math.hypot(vx, vy);
-      s.rotation = Math.atan2(vy, vx); s.scale.set(sc * (1 + sp * p.stretch), sc * 0.5);
+      s.rotation = Math.atan2(vy, vx); s.scale.set(sc * (1 + sp * p.stretch), sc * 3.65);
     } else { s.rotation = p.rot; s.scale.set(sc, sc * p.squash); }
     let a = lerp(p.a0, p.a1, k); if (p.fadeIn > 0 && p.age < p.fadeIn) a *= p.age / p.fadeIn;
     s.alpha = Math.max(0, a);
@@ -210,6 +217,7 @@ export class Fx {
       const e = this.emitters[i], el = now - e.t0;
       if (el >= e.life) { this.emitters.splice(i, 1); continue; }
       const k = el / e.life;
+      e.next=Math.max(e.next,now-80); // never catch up minutes of smoke after tab suspension
       while (e.next <= now) {
         const strength = e.kind === "burn" ? 1 - k * 0.7 : 0.4 * (1 - k);
         if (e.kind === "burn" && Math.random() < 1 - k * 0.6) this.flame(e.x + rand(-4, 4) * e.size, e.y + rand(-2, 2) * e.size, e.size * 1.3 * (0.5 + strength * 0.5));
@@ -234,18 +242,18 @@ export class Fx {
     this.part({ tex: this.T.glow, x, y, life, s0: r, s1: r * 1.2, a0: a, a1: 0, tint: color, squash: 0.5 });
   }
   flame(x: number, y: number, size: number, z = 0, vz?: number) {
-    this.part({ tex: this.T.fire[(Math.random() * 3) | 0], layer: "fire", x, y, z: z + rand(0, 2) * size, vx: rand(-4, 4), vy: rand(-2, 2), vz: vz ?? rand(16, 30) * size, drag: 1.5,
-      life: rand(420, 680), s0: 4.2 * size, s1: 1.8 * size, a0: 0.95, a1: 0, ramp: RAMP.fire, rot: Math.random() * TAU, vr: rand(-2, 2), fadeIn: 40 });
+    this.part({ tex: this.T.flame[(Math.random() * 3) | 0], layer: "fire", x, y, z: z + rand(0, 2) * size, vx: rand(-4, 4), vy: rand(-2, 2), vz: vz ?? rand(16, 30) * size, drag: 1.5,
+      life: rand(420, 680), s0: 5 * size, s1: 2.2 * size, a0: 0.95, a1: 0, ramp: cooling, rot: Math.random() * TAU, vr: rand(-2, 2), fadeIn: 40 });
   }
   smokePuff(x: number, y: number, size: number, o: { z?: number; vx?: number; vy?: number; vz?: number; life?: number; dark?: boolean; a?: number; color?: number[] } = {}) {
-    this.part({ tex: this.T.smoke[(Math.random() * 4) | 0], layer: "smoke", x, y, z: o.z ?? 0, vx: o.vx ?? rand(-5, 5), vy: o.vy ?? rand(-2, 2), vz: o.vz ?? rand(8, 16), drag: 0.9,
+    this.part({ tex: o.dark?this.T.ash[Math.floor(Math.random()*3)]:this.T.smoke[(Math.random() * 4) | 0], layer: "smoke", x, y, z: o.z ?? 0, vx: o.vx ?? rand(-5, 5), vy: o.vy ?? rand(-2, 2), vz: o.vz ?? rand(8, 16), drag: 0.9,
       life: o.life ?? rand(1600, 2600), s0: 3 * size, s1: 8 * size, a0: o.a ?? 0.6, a1: 0, fadeIn: 120, ramp: o.color ?? (o.dark === false ? RAMP.whiteSmoke : RAMP.smoke), rot: Math.random() * TAU, vr: rand(-0.4, 0.4) });
   }
   sparks(x: number, y: number, n: number, speed: number, o: { z?: number; color?: number[]; up?: number; size?: number; dir?: number; spread?: number; life?: number } = {}) {
     for (let i = 0; i < n; i++) {
       const a = o.dir != null ? o.dir + rand(-1, 1) * (o.spread ?? 0.8) : Math.random() * TAU, sp = speed * rand(0.4, 1.1);
       this.part({ tex: this.T.streak, x, y, z: o.z ?? 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.55, vz: rand(0.2, 1) * (o.up ?? speed * 0.6), grav: 260, drag: 1.2,
-        life: (o.life ?? 420) * rand(0.6, 1.2), s0: (o.size ?? 1.4), s1: (o.size ?? 1.4) * 0.6, a0: 1, a1: 0, ramp: o.color ?? RAMP.hot, stretch: 0.012, bounce: true });
+        life: (o.life ?? 420) * rand(0.6, 1.2), s0: (o.size ?? 1.4), s1: (o.size ?? 1.4) * 0.6, a0: 1, a1: 0, ramp: o.color ?? RAMP.hot, stretch: 0.02, bounce: true });
     }
   }
   ring(x: number, y: number, r: number, color = 0xffd8a0, life = 320, a = 0.7) {
@@ -273,28 +281,48 @@ export class Fx {
   /** Explosion. size ≈ 1 for a tank shell; 2–3 for vehicle deaths. */
   explosion(x: number, y: number, size: number, o: { air?: boolean; z?: number; ramp?: number[]; scorch?: boolean; smoke?: number; sparks?: number; dirt?: boolean } = {}) {
     const z = o.z ?? 0, R = o.ramp ?? RAMP.fire;
-    this.flash(x, y, 15 * size, R === RAMP.fire ? 0xffe4a8 : ramp(R, 0.3), 110 + 30 * size, z + 3 * size);
-    if (!o.air) this.light(x, y, 30 * size, ramp(R, 0.35), 340 + 80 * size, 0.32);
-    // fireball: billowing fire puffs that cool through the ramp as they expand and rise
-    this.part({ tex: this.T.glow, x, y, z: z + 4 * size, life: 420 + 120 * size, s0: 14 * size, s1: 10 * size, a0: 0.55, a1: 0, ramp: R }); // hot core
-    const nf = Math.round(10 + size * 8);
-    for (let i = 0; i < nf; i++) {
-      const a = Math.random() * TAU, sp = rand(8, 30) * size;
-      this.part({ tex: this.T.fire[(Math.random() * 3) | 0], layer: "fire", x: x + Math.cos(a) * rand(1, 6) * size, y: y + Math.sin(a) * rand(0.5, 3) * size, z: z + rand(1, 8) * size,
-        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.55, vz: rand(16, 46) * size, drag: 2.4,
-        life: rand(440, 760) * (0.85 + size * 0.15), s0: rand(3, 5.5) * size, s1: rand(8, 13) * size, a0: 1, a1: 0, ramp: R, rot: Math.random() * TAU, vr: rand(-1.5, 1.5), fadeIn: 30 });
+    const hot=R===RAMP.fire, color=hot?0xff912e:ramp(R,.4);
+    // Brief white detonation followed by a much slower, rising fire front.
+    // Keep the center small and let the incandescent edges carry the detail.
+    this.flash(x,y,12*size,hot?0xffd394:color,95+24*size,z+3*size);
+    this.part({tex:this.T.flare,x,y,z:z+3*size,life:185,s0:16*size,s1:34*size,
+      a0:.94,squash:.28,tint:color});
+    if(!o.air)this.light(x,y,40*size,color,470+85*size,.52);
+    this.part({tex:this.T.glow,x,y,z:z+4*size,vz:12*size,life:380+80*size,
+      s0:9*size,s1:14*size,a0:.52,ramp:hot?RAMP.hot:R});
+    const count=Math.round(6+size*3);
+    const phase=Math.random()*TAU;
+    const textures=hot?this.T.flame:this.T.fire;
+    // Outer lobes cool first. Stagger ignition and spin so they roll past
+    // each other. Center lobes rise fastest into the cap of the plume.
+    for(let i=0;i<count;i++){
+      const a=phase+i*2.4, reach=Math.sqrt(1-i/count);
+      const dx=Math.cos(a)*reach*size,dy=Math.sin(a)*reach*size;
+      this.part({tex:textures[i%3],layer:"fire",x:x+dx*4,y:y+dy*2,z:z+size*rand(1,5),
+        vx:dx*48,vy:dy*27,vz:(67-reach*36)*size,drag:3.35,
+        life:(800-320*reach)*rand(.83,1.23)*(.9+.13*size),s0:3.6*size,s1:rand(9,15)*size,
+        a0:1.18,a1:0,fadeIn:25+i*5,rot:a,vr:rand(-2.2,2.2),ramp:hot?cooling:R});
     }
     // smoke: darker, longer, rising column that takes over from the fireball
-    const ns = Math.round((o.smoke ?? 1) * (5 + size * 4));
+    const ns = Math.round((o.smoke ?? 1) * (3 + size * 2));
     for (let i = 0; i < ns; i++) {
       const a = Math.random() * TAU, sp = rand(4, 18) * size;
-      this.part({ tex: this.T.smoke[(Math.random() * 4) | 0], layer: "smoke", x: x + Math.cos(a) * 3 * size, y: y + Math.sin(a) * 1.5 * size, z: z + rand(3, 10) * size,
+      this.part({ tex: this.T.ash[i%3], layer: "smoke", x: x + Math.cos(a) * 3 * size, y: y + Math.sin(a) * 1.5 * size, z: z + rand(3, 10) * size,
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.5, vz: rand(10, 26) * size, drag: 1.1, life: rand(2200, 3800) * (0.8 + size * 0.2),
-        s0: rand(4, 6) * size, s1: rand(12, 18) * size, a0: 0.78, a1: 0, fadeIn: 220, ramp: RAMP.smoke, rot: Math.random() * TAU, vr: rand(-0.3, 0.3) });
+        s0: rand(4, 6) * size, s1: rand(15, 22) * size, a0: 0.68, a1: 0, fadeIn: 270, ramp: RAMP.smoke, rot: Math.random() * TAU, vr: rand(-0.3, 0.3) });
     }
-    this.sparks(x, y, Math.round((o.sparks ?? 1) * (10 + size * 10)), 95 * Math.sqrt(size), { z: z + 3, up: 150 * Math.sqrt(size), color: R === RAMP.fire ? RAMP.hot : R, life: 700, size: 1.3 });
+    this.sparks(x, y, Math.round((o.sparks ?? 1) * (6 + size * 7)), 135 * Math.sqrt(size), { z: z + 3, up: 136 * Math.sqrt(size), color: R === RAMP.fire ? RAMP.hot : R, life: 790, size: 1.55 });
     if (!o.air) {
-      this.ring(x, y, 26 * size, 0xffe2b0, 300 + 60 * size, 0.38);
+      this.ring(x, y, 36 * size, hot?0xffdc9e:color, 325 + 55 * size, .56);
+      if (size>=1.2) {
+        // Broken dust skirt follows the pressure wave across the ground.
+        for(let i=0;i<9;i++){
+          const a=phase+i*TAU/9;
+          this.part({tex:this.T.smoke[i%4],layer:"smoke",x,y,z:1,vx:Math.cos(a)*size*136,
+            vy:Math.sin(a)*size*68,drag:4.6,vz:6,life:rand(490,910),s0:2*size,s1:11*size,
+            fadeIn:130,a0:.48,squash:.44,ramp:RAMP.dust});
+        }
+      }
       if (o.dirt !== false) this.dirt(x, y, Math.min(2.2, size), Math.round(4 + size * 4));
       if (o.scorch !== false) this.scorch(x, y, 9 * size);
     }
@@ -340,7 +368,7 @@ export class Fx {
       let pts: number[];
       if (b.kind === "tesla") { // jagged branching lightning, re-rolled every ~45ms
         const seg = 9, bucket = Math.floor(now / 45) + b.seed, rr = noiseR(bucket);
-        const dx = b.x2 - b.x1, dy = b.y2 - b.y1, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
+        const dx = b.x2 - b.x1, dy = b.y2 - b.y1, len = Math.max(.001,Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len;
         pts = [b.x1, b.y1];
         for (let s = 1; s < seg; s++) { const t = s / seg, j = (rr() - 0.5) * Math.min(18, len * 0.22) * Math.sin(t * Math.PI); pts.push(b.x1 + dx * t + nx * j, b.y1 + dy * t + ny * j); }
         pts.push(b.x2, b.y2);

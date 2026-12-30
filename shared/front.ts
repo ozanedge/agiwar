@@ -1,6 +1,6 @@
 import type {Outpost, UnitState} from "./types";
 export type Point = { x:number; y:number };
-export const GOAL = 1200, CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
+export const CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
 export const LANES = [144, 378];
 export const ROWS = [144, 312, 486, 654];
 export const BRIDGES = [...LANES, 258];
@@ -29,8 +29,8 @@ export type Command = {
   lost:number; kills:number; nextReview:number; lastReport:number;
 };
 export type Front = {
-  bridges:number[]; score:number[]; rate:number; flights:Flight[];
-  commands:Command[]; weather:Weather; victory:number|null;
+  bridges:number[]; flights:Flight[];
+  commands:Command[]; weather:Weather;
 };
 export type Intel = Omit<Front,"commands"> & {command:Command; strength:number; isolated:number};
 export const dist=(a:Point,b:Point)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
@@ -46,7 +46,7 @@ export function climate(tick:number,seed:number){
 }
 export type Weather=ReturnType<typeof climate>;
 export function newFront(seed:number):Front {
-  return {bridges:[0,0,0],score:[0,0],rate:1,flights:[],victory:null,weather:climate(0,seed),
+  return {bridges:[0,0,0],flights:[],weather:climate(0,seed),
     commands:[0,1].map(()=>({leader:"Mercer",order:null,reports:[],nextStrike:0,lost:0,kills:0,nextReview:0,lastReport:0}))};
 }
 export function depots():Outpost[] {
@@ -131,7 +131,9 @@ export function plan(posts:Outpost[], units:UnitState[], bridges:number[], p:num
   });
   const chosen=score.indexOf(Math.max(...score));
   const baseGuard=focus<0 && ((hold&&siege)||/retreat|withdraw|fall back/.test(phrase)||(!input&&homeThreat));
-  const takeHQ=focus<0&&!baseGuard&&(siege||(!kind&&flankAttack)||(!input&&own.size>=6));
+  // A continuous supply route into the enemy rear is also a viable breach.
+  const breakthrough=own.size>=4&&posts.some(a=>a.owner===p&&a.linked&&dist(a,foe)<160);
+  const takeHQ=focus<0&&!baseGuard&&(siege||(!kind&&flankAttack)||(!input&&(own.size>=6||breakthrough)));
   const target=focus>=0?focus:baseGuard?-2:takeHQ?-3:chosen;
   const goal=target===-2?start:target===-3?foe:posts[target];
   const laneScore=LANES.map((x,i)=>score[i+(p?2:4)] - units.filter(u=>u.owner!==p&&Math.abs(u.x-x)<80).length);

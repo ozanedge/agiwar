@@ -2,7 +2,7 @@
 
 ## River campaign
 
-Win by destroying the enemy HQ or leading with at least 1,200 control points. Each connected site scores once per second. Scoring doubles at three minutes and triples at five minutes or when 320 units are on the field. Ties continue until someone takes the lead. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
+Destroy the enemy HQ to win. Your HQ must fall for you to lose. If both are destroyed on the same tick, the match ends in a draw. Territory and supply affect the fighting, and there is no score limit or timer. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
 
 Open **Operations** with M. Choose a facility or bridge to focus the camera or give orders. A ground unit captures an uncontested site in 10 seconds, a builder in four. Destroyed sites need 12 seconds to rebuild. Own a continuous path from headquarters to power a site. Oil boosts income, factories improve armor and training, radar provides sight and air defense, and artillery shells visible enemy formations. Losing supply reduces ground movement speed by 26% and damage by 30%. Orange rings identify isolated friendly forces.
 

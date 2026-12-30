@@ -1,6 +1,6 @@
 import type {GameState} from "./sim";
 import type {Point,Intel,Order} from "../../shared/front";
-import {BOMB_COST,DEMO_COST,GOAL,LANES,RIVER,bridge,climate,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
+import {BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
 import {UNIT_STATS,canTargetAir} from "../../shared/units";
 
@@ -34,6 +34,13 @@ export function link(g:GameState) {
 export function issue(g:GameState,p:number,seen:UnitState[],text="",focus=-1){
   const cmd=g.front.commands[p];
   const op=plan(g.outposts,seen,g.front.bridges,p,cmd,g.tick,text,focus);
+  // A routine review of the same offensive must not recall a column that
+  // already crossed the river. Keep the active route and its progress.
+  const current=cmd.order;
+  if(current&&!current.manual&&!op.manual&&current.focus===op.focus&&current.phase>0){
+    current.start=g.tick;
+    return current;
+  }
   cmd.order=op;
   cmd.nextReview=g.tick+60;
   report(g,p,op.route[0],cmd.leader+" · "+op.title+" / "+op.stages[0],1);
@@ -160,7 +167,7 @@ export function destination(g:GameState,u:UnitState):Point|null{
   const player=g.players[u.owner],cmd=g.front.commands[u.owner],op=cmd.order;
   if(player.rally&&player.rally.until>g.tick)return player.rally;
   if(!op)return null;
-  if(!op.manual&&player.fieldOrder?.kind==="defend")return g.bases[u.owner];
+  if(!op.manual&&player.fieldOrder?.kind==="defend"&&(player.fieldOrder.target==="all"||player.fieldOrder.target===u.camp))return g.bases[u.owner];
   const stats=UNIT_STATS[u.unit];
   if(u.camp==="builder"&&!op.hold){
     // Split engineers across the two supply chains even when an offensive is underway.
@@ -172,7 +179,7 @@ export function destination(g:GameState,u:UnitState):Point|null{
   if(u.camp==="defensive"&&!(op.armor&&stats.family==="tank")&&op.focus!==-2){
     if(cmd.leader==="Reyes"||u.id%3===0&&cmd.leader!=="Vance")return null;
     const a=g.outposts.find(b=>b.owner===u.owner&&b.linked&&b.hp<b.maxHp);
-    if(a)return a;
+    if(a&&op.focus!==-3)return a;
   }
   return op.route[op.phase];
 }
@@ -210,7 +217,7 @@ export function afterTick(g:GameState,visible:(p:number)=>UnitState[]){
       report(g,p,a,"Captured "+a.bonus.label,4);
     }
   }
-  const counts=link(g);
+  link(g);
   if(g.tick%10!==0)return;
   for(let p=0;p<2;p++){
     const guns=g.outposts.filter(a=>a.owner===p&&a.linked&&a.facility==="Artillery"&&(g.tick+a.id*10)%130===0);
@@ -224,9 +231,4 @@ export function afterTick(g:GameState,visible:(p:number)=>UnitState[]){
       f.flights.push({owner:p,x:aim.x,y:aim.y,start:g.tick,end:g.tick+19,shell:true,stopped:false,origin:{x:gun.x,y:gun.y}});
     }
   }
-  const next=Math.max(f.rate,g.units.length>=320?3:g.tick>=3000?3:g.tick>=1800?2:1);
-  if(next!==f.rate)both(g,bridge(2),"Control escalated · "+next+"× points",3);
-  f.rate=next;
-  for(let p=0;p<2;p++)f.score[p]+=counts[p].size*f.rate;
-  if(Math.max(...f.score)>=GOAL&&f.score[0]!==f.score[1])f.victory=f.score[0]>f.score[1]?0:1;
 }
