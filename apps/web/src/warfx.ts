@@ -1,3 +1,4 @@
+import {flightHeight} from "./weapons";
 import {lowFlash} from "./lighting";
 import {atmosphere} from "./atmosphere";
 import {burst,round} from "./ordnance";
@@ -14,7 +15,7 @@ export function recordImpact(s:StateMsg,markers:Mark[],previousTick:number){
     const stats=UNIT_STATS[d.kind];
     if((stats.family??d.kind)==="gunner")continue;
     // Battle view already has the hull, physical debris and burning wreck.
-    markers.push({x:d.x,y:d.y,tick:s.tick,lift:stats.flying?16:0,tacticalOnly:true,radius:stats.building?20:12*(d.scale??1)});
+    markers.push({x:d.x,y:d.y,tick:s.tick,lift:flightHeight(d.kind),tacticalOnly:true,radius:stats.building?20:12*(d.scale??1)});
   }
   for(const b of s.bases)if(b.hp<=0){
     markers.push({x:b.x,y:b.y,tick:s.tick,lift:0,radius:44});

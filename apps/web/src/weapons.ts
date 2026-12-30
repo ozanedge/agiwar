@@ -1,7 +1,15 @@
-import {UNIT_STATS} from "../../../shared/units";
+import {UNIT_STATS, type UnitType, type WClass} from "../../../shared/units";
+export {weaponOf, type WClass} from "../../../shared/units";
+// Height above the terrain in world pixels, independent of sprite size.
+// Use the same flight levels for aircraft, muzzle anchors, impacts and debris.
+const levels: Record<string, number> = {jet: 144, gunship: 104, drone: 76, orb: 68};
+export function flightHeight(kind?: UnitType) {
+  if (!kind || !UNIT_STATS[kind].flying) return 0;
+  return levels[UNIT_STATS[kind].family ?? kind] ?? levels.drone;
+}
+
 // ---- WEAPONS: every unit fires a realistic weapon CLASS; the class drives the projectile look, timing,
 // muzzle flash and impact. Particles/beams live in fx.ts (sprite particle engine).
-export type WClass = "mg" | "hmg" | "gatling" | "autocannon" | "cannon" | "heavy" | "artillery" | "rocket" | "mlrs" | "missile" | "flame" | "laser" | "obelisk" | "tesla" | "rail";
 export interface Weapon {
   speed: number; arc: number; burst: number; gap: number; spread: number; // timing: ms-per-cell factor, lob height, rounds per server shot
   tracer: number; len: number; width: number;                              // projectile look
@@ -26,15 +34,6 @@ export const WEAPONS: Record<WClass, Weapon> = {
   tesla:      { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0x369eb5, len: 0, width: 0, flash: 0.9, smoke: false, boom: 0, beam: 200, beamW: 1.3 },
   rail:       { speed: 0, arc: 0, burst: 1, gap: 0, spread: 0, tracer: 0x608acb, len: 0, width: 0, flash: 1.6, smoke: true, boom: 1.0, beam: 320, beamW: 2.0 },
 };
-const WEAPON_OF: Record<string, WClass> = {
-  gunner: "mg", spitter: "mg", nod_spitter: "rocket", rocket: "rocket", nod_rocket: "rocket", nod_bike: "rocket", nod_flamer: "flame",
-  humvee: "hmg", nod_buggy: "hmg", devourer: "hmg", nod_devourer: "rocket", titan: "hmg", nod_titan: "autocannon",
-  turret: "autocannon", nod_turret: "gatling", baseturret: "heavy", warmech: "autocannon", nod_warmech: "cannon",
-  tank: "cannon", nod_lighttank: "cannon", mammoth: "heavy", nod_mammoth: "rail", siege: "artillery", nod_siege: "mlrs",
-  tesla: "tesla", nod_tesla: "laser", railwalker: "rail", nod_railwalker: "obelisk", singularity: "rail", nod_singularity: "heavy",
-  gunship: "autocannon", nod_gunship: "autocannon", nod_dronewing: "hmg", spore: "rocket", nod_spore: "rocket",
-};
-export const weaponOf = (kind: string): WClass => WEAPON_OF[kind] ?? ((UNIT_STATS as Record<string, { flying?: boolean }>)[kind]?.flying ? "missile" : "mg");
 // At normal range even the fastest tracer stays visible across several frames.
 // This only controls visuals. Hits still resolve on the simulation tick.
 export function duration(w:Weapon,cells:number){

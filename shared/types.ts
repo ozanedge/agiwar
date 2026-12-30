@@ -63,6 +63,7 @@ export interface UnitState {
   regen?: number; // hp regenerated per tick
   disabledUntil?: number; // tick until which the unit is frozen (stasis) — can't move or fire
   repairing?: boolean; // aircraft below 35% HP: broken off to land at the home airstrip and repair
+  rocketReadyAt?: number; // next launch tick, shared by ground and air targets
   rearming?: boolean; // one-shot jets (Fire/Tesla Jet): spent their shot — flying home to reload on the strip
 }
 
@@ -75,6 +76,7 @@ export interface Shot {
   kind: UnitType; // shooter type → projectile look
   owner: number; // shooter's player index → tracer color
   scale?: number; // shooter render scale (elites) → muzzle offset & projectile size track the art
+  airTarget?: UnitType; // preserves altitude when the target dies before the next snapshot
   tid?: number; // target unit id (if the target is a unit) → homing missiles track its live position
 }
 

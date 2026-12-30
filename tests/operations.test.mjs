@@ -115,7 +115,7 @@ test("strategic artillery and air intercepts have one timed impact, even between
   const impacts=[];
   recordImpact(s,impacts,20);
   s.tick=24;recordImpact(s,impacts,22);
-  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,106]]);
+  assert.deepEqual(impacts.map(e=>[e.tick,e.lift]),[[40,0],[21,212]]);
 });
 
 test("each bomber route uses the matching view, frames the drop and cancels its ground impact on interception",async()=>{
@@ -125,22 +125,25 @@ test("each bomber route uses the matching view, frames the drop and cancels its 
   const api=await import("data:text/javascript;base64,"+Buffer.from(built.outputFiles[0].text).toString("base64"));
   const project=p=>[(p.x-p.y)*4.5,(p.x+p.y)*2.25];
   for(const owner of [0,1])for(const [i,post] of api.depots().entries()){
-    const f={owner,start:2,end:82,origin:api.hq(owner),x:post.x,y:post.y,stopped:false};
+    const f={owner,start:2,end:2+api.RAID_TICKS,origin:api.hq(owner),x:post.x,y:post.y,stopped:false};
     assert.equal(api.bearing(f).frame,8*owner+i);
-    for(const [w,h] of [[380,410],[960,700]])for(let t=68;t<=82;t++){
+    for(const [w,h] of [[380,410],[960,700]])for(let t=f.end-14;t<=f.end;t++){
       const cam=api.raidCamera(f,t,project,w,h);
       const [x,y]=project(f);
+      const [ax,ay]=project(api.flyingAt(f,t));
+      assert.ok(Math.abs(ax*cam.zoom+cam.x-w/2)<w/2);
+      assert.ok(Math.abs((ay-api.altitude)*cam.zoom+cam.y-h/2)<h/2);
       assert.ok(Math.abs(x*cam.zoom+cam.x-w/2)<w/2);
       assert.ok(Math.abs(y*cam.zoom+cam.y-h/2)<h/2);
     }
     const marks=[],s={tick:4,bases:[],deaths:[],front:{flights:[f],command:{reports:[]}}};
     api.recordImpact(s,marks,2);
-    const locked={...f,...api.flyingAt(f,58),end:58,stopped:true,battery:{x:250,y:400}};
+    const locked={...f,...api.flyingAt(f,32),end:32,stopped:true,battery:{x:250,y:400}};
     assert.equal(api.bearing(locked).frame,api.bearing(f).frame);
-    s.tick=46;s.front.flights=[locked];api.recordImpact(s,marks,44);
-    s.tick=58;s.front.flights=[];
-    s.front.command.reports=[{x:locked.x,y:locked.y,tick:58,weight:4,text:"Air defense intercepted the bomber"}];
-    api.recordImpact(s,marks,56);
-    assert.deepEqual(marks.map(m=>[m.tick,m.lift]),[[58,api.altitude]]);
+    s.tick=26;s.front.flights=[locked];api.recordImpact(s,marks,24);
+    s.tick=32;s.front.flights=[];
+    s.front.command.reports=[{x:locked.x,y:locked.y,tick:32,weight:4,text:"Air defense intercepted the bomber"}];
+    api.recordImpact(s,marks,30);
+    assert.deepEqual(marks.map(m=>[m.tick,m.lift]),[[32,api.altitude]]);
   }
 });

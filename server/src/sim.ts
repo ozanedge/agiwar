@@ -5,7 +5,7 @@ import {beforeTick,afterTick,destination} from "./campaign.js";
 // (unitId, tick) so a match is fully reproducible and replayable.
 import type { Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
-import { UNIT_STATS, UnitType, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, isJetUnit, canTargetAir, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
+import { UNIT_STATS, UnitType, TRAINABLE, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, isJetUnit, canTargetAir, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, type ArmyMods } from "../../shared/doctrine.js";
 import { ARTIFACTS, ULTIMATES, ultimateKey } from "../../shared/ultimates.js";
@@ -514,7 +514,7 @@ function fireUltimates(g: GameState): void {
       const eff = ult.effect;
       if (eff.kind === "spawn") { spawnElite(g, pi, eff); g.ufx.push({ kind: ult.fx, x: g.bases[pi].x, y: g.bases[pi].y, owner: pi }); continue; }
       if (eff.kind === "heal") {
-        for (const u of g.units) if (u.owner === pi) u.hp = Math.min(u.maxHp, u.hp + eff.amount);
+        for (const u of g.units) if (u.owner === pi && u.hp > 0) u.hp = Math.min(u.maxHp, u.hp + eff.amount);
         for (const e of g.units) if (e.owner !== pi && e.hp > 0 && g.units.some((u) => u.owner === pi && cheb(u.x, u.y, e.x, e.y) <= eff.radius)) e.hp -= eff.aoeDamage;
         g.ufx.push({ kind: ult.fx, x: g.bases[pi].x, y: g.bases[pi].y, owner: pi });
         continue;
@@ -552,11 +552,11 @@ function nearestEnemy(g: GameState, u: UnitState): Target | null {
     if (d < bestD) { bestD = d; best = { x, y, owner, ref, unit }; }
   };
   const uAA = canTargetAir(u.unit); // only anti-air units can lock onto fast jets
-  const airHunter = !!UNIT_STATS[u.unit].airOnly; // Fire/Tesla Jet: hunts enemy jets and NOTHING else
+  const airHunter = !!UNIT_STATS[u.unit].airOnly; // Fire/Tesla Jet: hunts airborne enemies only
   for (const e of g.units) {
     if (e.owner === u.owner || e.hp <= 0) continue;
     if (!uAA && isJetUnit(e.unit)) continue; // jets fly too fast for guns to track
-    if (airHunter && !isJetUnit(e.unit)) continue; // air-to-air specialist ignores everything on the ground
+    if (airHunter && !UNIT_STATS[e.unit].flying) continue; // air-to-air specialist ignores everything on the ground
     consider(e.x, e.y, e.owner, e, e);
   }
   if (!airHunter) {
@@ -808,7 +808,11 @@ function decide(g: GameState, u: UnitState) {
   const stepBoost = Math.floor(acc); // whole cells to advance this tick (0,1,2…)
   (u as any)._acc = acc - stepBoost; // carry the fraction
   const canMove = stepBoost > 0;
-  const canAttack = (g.tick + u.id) % period(stats.attackEvery) === 0;
+  // A fast pass can last less than a reload period. Loaded launchers can
+  // react on entry, with one cooldown for both ground and air engagements.
+  const launcher = firesRockets(u.unit);
+  const reload = period(stats.attackEvery);
+  const canAttack = launcher ? g.tick >= (u.rocketReadyAt ?? 0) : (g.tick + u.id) % reload === 0;
 
   // ONE-SHOT JET REARM (Fire/Tesla Jet): the shot is spent — fly home, land on the airstrip, and
   // reload for rearmSecs before hunting again. The jet also patches up to full while parked.
@@ -846,7 +850,11 @@ function decide(g: GameState, u: UnitState) {
 
   const range = stats.range * bonus.range + hgBonus(g, u.x, u.y); // Optics % + HIGH-GROUND reach (flat)
   const isScout = stats.dmg <= 0; // drones: never engage, just scout
-  const atk = (t: Target) => { if (canAttack) attack(g, u, t); };
+  const atk = (t: Target) => {
+    if (!canAttack) return;
+    attack(g, u, t);
+    if (launcher) u.rocketReadyAt = g.tick + reload;
+  };
 
   // 0) stationary buildings (turrets): no doctrine — just fire on the nearest enemy in range
   if (stats.stationary) {
@@ -861,7 +869,7 @@ function decide(g: GameState, u: UnitState) {
   if (stats.momentum) {
     const tgt = isScout ? null : nearestEnemy(g, u);
     const foeBase = g.bases.find((b) => b.owner !== u.owner);
-    // air-to-air specialists never strafe the enemy base: with no jet to hunt they circle home airspace.
+    // air-to-air specialists never strafe the enemy base: with no aircraft to hunt they circle home airspace.
     const idleX = stats.airOnly || !foeBase ? g.bases[u.owner].x : foeBase.x;
     const idleY = stats.airOnly || !foeBase ? g.bases[u.owner].y : foeBase.y;
     let tx = tgt ? tgt.x : idleX;
@@ -869,7 +877,7 @@ function decide(g: GameState, u: UnitState) {
     // STAY BEHIND THE SCREEN: rather than charging the enemy, prefer to loiter just behind our own
     // ground front line so the planes aren't so exposed. Anchor on the friendly mobile ground combatant
     // closest to the enemy and hold a few cells back from it, on our side. (Still fire at anything in range.)
-    // Jet hunters (airOnly) skip this: their whole job is to charge the enemy jet and land the kill shot.
+    // Air hunters skip this screen so they can intercept aircraft.
     if (tgt && !stats.airOnly) {
       let anchor: UnitState | null = null, bestD = Infinity;
       for (const f of g.units) {
@@ -1046,25 +1054,27 @@ function attack(g: GameState, u: UnitState, target: Target) {
   const hitChance = Math.max(0.1, Math.min(0.98, stats.accuracy * g.front.weather.accuracy * falloff * highSteady * moraleAccFactor(g.players[u.owner].morale)));
   const hit = hash01(u.id + 91, g.tick) < hitChance; // decorrelated from movement/engage rolls
   if (target.unit) underAttack.set(target.unit.id, g.tick); // beacon: this ally is in a fight (hit or not)
-  if (hit) {
+  const airTarget = target.unit && UNIT_STATS[target.unit.unit].flying ? target.unit.unit : undefined;
+  if (hit && airTarget && firesRockets(u.unit)) {
+    // Direct rocket hits bypass HP, armor and damage modifiers, even on elite aircraft.
+    target.ref.hp = 0;
+  } else if (hit) {
     const dmg = stats.dmg * (u.isolated?.7:1) * b.damage * (stats.building ? mods.turretDmgMult : mods.dmgMult) * (u.dmgMult ?? 1); // Munitions % + doctrine + elite
     // high-ground rule: scale damage by elevation delta, clamped; Highland doctrine amplifies it.
     const dh = (groundHeight(g, u.x, u.y) - groundHeight(g, target.x, target.y)) * mods.highGroundMult;
     const mult = Math.max(HIGH_GROUND_MIN, Math.min(HIGH_GROUND_MAX, 1 + dh * HIGH_GROUND_GAIN));
     const dr = target.owner >= 0 ? playerBonus(g, target.owner).armor : 0; // defender's Armor upgrade → damage-reduction fraction
-    // weapon-vs-class effectiveness: MG bullets bounce off armor/aircraft; rockets shred them.
+    // weapon-vs-class effectiveness: MG bullets struggle against armor and aircraft.
     let cls = 1;
     if (target.unit) {
       const tt = UNIT_STATS[target.unit.unit];
       const isTank = (tt.family ?? target.unit.unit) === "tank", isAir = !!tt.flying;
       if (stats.mg) cls = isAir ? 0.1 : isTank ? 0.25 : 1;   // very ineffective vs planes, ineffective vs tanks
-      else if (stats.rocket && (isAir || isTank)) cls = 2;    // rockets: extra-effective vs both
+      else if (stats.antiTank && isTank) cls = 2;
     }
-    // ONE-SHOT weapons (Fire/Tesla Jet): a landed hit destroys the target outright — no HP math, no armor.
-    if (stats.oneShot && target.unit) target.ref.hp = 0;
-    else target.ref.hp -= Math.max(1, dmg * mult * cls * (1 - dr)); // Armor % reduces damage taken, never below 1
+    target.ref.hp -= Math.max(1, dmg * mult * cls * (1 - dr)); // Armor % reduces damage taken, never below 1
   }
-  if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, tid: target.unit?.id }); // cosmetic, capped
+  if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, airTarget, tid: target.unit?.id }); // cosmetic, capped
 }
 
 export function step(g: GameState) {
