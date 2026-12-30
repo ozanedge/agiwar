@@ -6,20 +6,30 @@ export function commandDock(renderBudget:()=>void) {
   const app=el("app"), dock=el("dock"), body=document.body;
   const tabs=[...document.querySelectorAll<HTMLButtonElement>("[data-opens]")];
   dock.prepend(el("dispatch"));
+  const wide=window.matchMedia("(min-width: 900px) and (min-height: 520px)");
   let active="",hideTimer=0;
   function panel(id=""){
-    active=id;
+    // Large screens reserve space for all three panels. Dismissal events
+    // (map clicks, operations, decisions) only close compact drawers.
+    active=wide.matches?"":id;
+    const pinned=wide.matches&&!body.classList.contains("cinema");
     for(const tab of tabs){
       const key=tab.dataset.opens!;
-      const open=id===key;
+      const open=pinned||active===key;
       tab.setAttribute("aria-expanded",String(open));
       el(key).hidden=!open;
       el(key).setAttribute("aria-label",tab.textContent!.trim());
     }
     if(id==="controls")el("order-input")?.focus();
+    else if(pinned&&id)el(id).focus({preventScroll:true});
     if(id==="left")renderBudget();
   }
-  panel();
+  function layout(){
+    app.dataset.layout=wide.matches?"panels":"compact";
+    panel();
+  }
+  wide.addEventListener("change",layout);
+  layout();
   for(const tab of tabs){
     tab.setAttribute("aria-controls",tab.dataset.opens!);
     tab.onclick=()=>panel(active===tab.dataset.opens?"":tab.dataset.opens);
@@ -36,8 +46,8 @@ export function commandDock(renderBudget:()=>void) {
     hideTimer=window.setTimeout(()=>restore.classList.remove("lit"),1900);
   }
   function cinema(on:boolean){
-    panel();
     body.classList.toggle("cinema",on);
+    panel();
     restore.hidden=!on;
     if(on)reveal();
   }
@@ -52,6 +62,7 @@ export function commandDock(renderBudget:()=>void) {
     if(e.repeat||e.metaKey||e.ctrlKey||e.altKey||document.querySelector("dialog[open]"))return;
     if(e.key==="Escape"){
       if(body.classList.contains("cinema"))cinema(false);
+      else if(wide.matches&&e.target===el("order-input"))el("order-input").blur();
       else if(active){
         const tab=tabs.find(b=>b.dataset.opens===active);
         panel();tab?.focus();
@@ -70,7 +81,7 @@ export function commandDock(renderBudget:()=>void) {
   return {
     update(s:StateMsg){
       credits.textContent=String(s.resources);
-      el("credits").title="Income +"+s.incomePerSec+"/s · Open budget";
+      el("credits").title="Income +"+s.incomePerSec+"/s · Budget (B)";
       app.dataset.leader=s.front.command.leader;
     },
     dismiss(){panel();},

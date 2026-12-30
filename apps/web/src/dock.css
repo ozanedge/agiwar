@@ -126,7 +126,110 @@ body #doctrine .dpanel .dsub{font:15px/1.5 system-ui,sans-serif}
 #app #stage>canvas{touch-action:none}
 #app #stage #notice:not(:empty){background:#07161bed;max-width:min(338px,85%);font-size:14px}
 #app #stage:has(#decision) #notice{top:auto;bottom:105px}
-#app:has(#decision) #controls,#app:has(#decision) #left,#app:has(#decision) #right{max-height:min(65dvh,calc(100dvh - 370px))}
+#app[data-layout=compact]:has(#decision) :is(#controls,#left,#right){max-height:min(65dvh,calc(100dvh - 370px))}
 @media(max-width:720px),(max-height:620px){
-  #app:has(#decision) :is(#controls,#left,#right){max-height:calc(100dvh - var(--bar) - 124px)}
+  #app[data-layout=compact]:has(#decision) :is(#controls,#left,#right){max-height:calc(100dvh - var(--bar) - 124px)}
+}
+
+#inv-grid .art{padding:0}
+#invest .up{text-align:left}
+#app :is(.up,.art):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Reserve three edges for command. Only the dispatch and minimap overlay
+   the central viewport, so controls never cover units or absorb map drags. */
+#app[data-layout=panels]{
+  --budget:clamp(238px,20.5vw,332px);
+  --inventory:clamp(166px,14vw,228px);
+  --orders:clamp(166px,22dvh,240px);
+  --gutter:12px;
+  --panel-pad:clamp(8px,.68vw,12px)
+}
+body:not(.cinema,.in-replay) #app[data-layout=panels]:not(:has(#endscreen.show)) #stage{
+  inset:var(--bar) var(--inventory) var(--orders) var(--budget)
+}
+#app[data-layout=panels] #dock{
+  inset:calc(var(--bar) + var(--gutter)) auto auto calc(var(--budget) + var(--gutter));
+  max-width:calc(100% - var(--budget) - var(--inventory) - 2 * var(--gutter))
+}
+#app[data-layout=panels] #dock [data-opens],#app[data-layout=panels]:has(#decision) #dock{display:none}
+#app[data-layout=panels] #dock #dispatch{height:53px;padding:5px 12px 5px 61px;gap:2px;margin:0;min-width:0}
+#app[data-layout=panels] #dispatch::before{width:51px;height:51px}
+#app[data-layout=panels] #stage #notice{top:76px}
+#app[data-layout=panels] #stage:has(#decision) #notice{top:auto;bottom:var(--gutter)}
+#app[data-layout=panels] #stage #readout{bottom:var(--gutter);max-height:calc(100% - 78px);overflow-y:auto}
+#app[data-layout=panels] :is(#left,#right,#controls){
+  height:auto;max-height:none;min-height:0;gap:7px;padding:var(--panel-pad);
+  background:linear-gradient(145deg,#0c2026,#071419 75%);box-shadow:none;backdrop-filter:none;
+  border-radius:0;border:0;scrollbar-width:thin;scrollbar-color:#315859 transparent
+}
+#app[data-layout=panels] :is(#left,#right):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#app[data-layout=panels] :is(#left,#right) h4{
+  color:#66e0ce;font:700 12px/1.25 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.1em
+}
+#app[data-layout=panels] #left{
+  inset:var(--bar) auto var(--orders) 0;width:var(--budget);
+  border-right:1px solid var(--edge);overflow:hidden
+}
+#app[data-layout=panels] #econ{padding:6px 9px;gap:2px 7px}
+#app[data-layout=panels] #econ .econ-amt{font-size:20px}
+#app[data-layout=panels] #econ .econ-ico{width:24px;height:24px;flex-basis:24px}
+#app[data-layout=panels] #econ .econ-sub{font-size:11px;letter-spacing:0}
+#app[data-layout=panels] .lscroll{gap:4px;scrollbar-width:thin}
+#app[data-layout=panels] #left .sub{font:12px/1.25 system-ui,sans-serif;color:#99b7b8}
+#app[data-layout=panels] #sankey{height:clamp(144px,18dvh,335px)}
+#app[data-layout=panels] #invest{gap:4px}
+#app[data-layout=panels] .up{
+  display:grid;grid-template-columns:28px minmax(0,1fr) auto auto auto;
+  padding:4px 6px;gap:1px 5px;min-height:39px
+}
+#app[data-layout=panels] .up .ico{grid-row:1/3;width:28px;height:28px}
+#app[data-layout=panels] .up .nm{display:contents;font:650 13px/1.15 system-ui,sans-serif}
+#app[data-layout=panels] .up .nm small{grid-column:2/-1;grid-row:2;font:11px/1.18 system-ui,sans-serif}
+#app[data-layout=panels] .up .meter i{width:4px;height:5px}
+#app[data-layout=panels] .up .lv{min-width:23px}
+#app[data-layout=panels] .up .upq{font-size:11px;min-width:37px;color:#bccecd}
+#app[data-layout=panels] .up.queued .upq{color:var(--accent);max-width:90px;overflow-wrap:anywhere}
+#app[data-layout=panels] .up.queued .meter{visibility:hidden;width:0}
+#app[data-layout=panels] #mboost{padding:7px 5px;font:600 12px/1.3 system-ui,sans-serif;white-space:normal}
+#app[data-layout=panels] #right{
+  inset:var(--bar) 0 var(--orders) auto;width:var(--inventory);
+  border-left:1px solid var(--edge)
+}
+#app[data-layout=panels] #right #inv-grid{min-height:132px;gap:5px;flex:1 0 auto;overflow:visible;padding:0}
+#app[data-layout=panels] .art{flex:none;flex-direction:row;align-items:center;position:relative;min-height:40px}
+#app[data-layout=panels] .art .art-img{position:static;width:28%;height:clamp(40px,5.7dvh,72px);border:none}
+#app[data-layout=panels] .art .ico{height:clamp(26px,2.4vw,40px);width:clamp(26px,2.4vw,40px)}
+#app[data-layout=panels] .art .ct{right:5px;top:50%;transform:translateY(-50%);height:21px;min-width:21px;padding:0 4px}
+#app[data-layout=panels] .art .meta{text-align:left;padding:4px 0 4px 5px;gap:1px}
+#app[data-layout=panels] .art .tg{color:#9aafba;font-size:10px}
+#app[data-layout=panels] #forge{font:13px/1.32 system-ui,sans-serif}
+#app[data-layout=panels] #ults{flex:none}
+#app[data-layout=panels] #controls:not([hidden]){
+  inset:auto 0 0;width:auto;height:var(--orders);padding:8px;gap:6px;
+  grid-template-columns:clamp(215px,18vw,316px) repeat(6,minmax(158px,1fr));
+  grid-template-rows:minmax(0,1fr);border-top:1px solid var(--edge);overflow:auto;
+  background:#061318
+}
+#app[data-layout=panels] #controls .orders{
+  grid-column:1;position:sticky;left:0;z-index:1;
+  min-height:0;gap:5px;padding:8px;background:#0b2528
+}
+#app[data-layout=panels] #controls .cmd{min-height:0;max-height:none;gap:4px;padding:8px}
+#app[data-layout=panels] #controls .cmdhd{gap:6px}
+#app[data-layout=panels] #controls .cmdhd::before{height:36px;width:36px}
+#app[data-layout=panels] #controls .cmdhd h4{font:700 12px/1.25 system-ui,sans-serif;white-space:normal;letter-spacing:.02em}
+#app[data-layout=panels] #controls .mem{max-height:none;line-height:1.34;color:#bcd0cf;scrollbar-width:thin}
+#app[data-layout=panels] #controls .cool:empty{display:none}
+#app[data-layout=panels] #controls .spec{font:11px/1.25 system-ui,sans-serif;overflow-wrap:anywhere}
+@media(max-width:1410px){
+  #app[data-layout=panels] .up .meter{visibility:hidden;width:0}
+  #app[data-layout=panels] #controls .cmd{padding:6px}
+  #app[data-layout=panels] #controls .mem{font-size:12px}
+}
+@media(max-height:830px){
+  #app[data-layout=panels] :is(#left,#right){gap:5px}
+  #app[data-layout=panels] #right #inv-grid{gap:4px}
+  #app[data-layout=panels] #right .art .art-img{height:40px}
+  #app[data-layout=panels] #forge .slot{height:34px;width:34px}
+  #app[data-layout=panels] #controls .orders textarea{padding:5px}
 }
