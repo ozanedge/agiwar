@@ -1,3 +1,4 @@
+import {UNIT_STATS} from "./units.js";
 import type {Outpost, UnitState} from "./types";
 export type Point = { x:number; y:number };
 export const CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
@@ -38,6 +39,12 @@ export const dist=(a:Point,b:Point)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y
 export const hq=(p:number)=>({x:260,y:p?20:780});
 export const flank=(i:number)=>i===0?"West":i===1?"East":"Ford";
 export const bridge=(i:number)=>({x:BRIDGES[i],y:RIVER});
+// The command menu and simulation use the same demolition eligibility.
+// Only friendly units matter, so a fog-filtered snapshot is sufficient.
+export function controlsBridge(posts:Outpost[],units:UnitState[],player:number,lane:number){
+  return posts.some(a=>a.owner===player&&a.linked&&a.x===LANES[lane]&&Math.abs(a.y-RIVER)<100)
+    || units.some(u=>u.owner===player&&!UNIT_STATS[u.unit].flying&&dist(u,bridge(lane))<64);
+}
 export function climate(tick:number,seed:number){
   const phase=tick%1800/1800;
   const night=Math.max(0,Math.min(1,(-Math.cos(phase*Math.PI*2)+0.2)*1.7));

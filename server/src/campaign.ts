@@ -1,6 +1,6 @@
 import type {GameState} from "./sim";
 import type {Point,Intel,Order} from "../../shared/front";
-import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
+import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
 import {UNIT_STATS,canTargetAir} from "../../shared/units";
 
@@ -49,8 +49,7 @@ export function issue(g:GameState,p:number,seen:UnitState[],text="",focus=-1){
 export function demolish(g:GameState,p:number,lane:number) {
   if(lane!==0&&lane!==1)return "Select a bridge.";
   if(g.front.bridges[lane])return "Bridge already down.";
-  if(!g.outposts.some(a=>a.owner===p&&a.linked&&a.x===LANES[lane]&&Math.abs(a.y-RIVER)<100)
-     && !g.units.some(u=>u.owner===p&&!UNIT_STATS[u.unit].flying&&dist(u,bridge(lane))<64))
+  if(!controlsBridge(g.outposts,g.units,p,lane))
     return "Control a connected bridgehead or move ground troops within 64 cells.";
   if(g.players[p].resources<DEMO_COST)return "Insufficient funds for demolition.";
   g.players[p].resources-=DEMO_COST;

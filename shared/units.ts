@@ -24,6 +24,7 @@ export const FACTION_META: Record<Faction, { label: string; blurb: string; color
 // on the same physical map: finer terrain + smoother movement. All cell-denominated distances
 // below (range, vision, investment +range) are pre-multiplied so PHYSICAL reach is unchanged.
 export const GRID_SCALE = 4;
+export const DEFAULT_BUILD_RADIUS = 32 * GRID_SCALE;
 // Global HP scale applied to every unit at spawn (higher = longer fights). Structures (bases/outposts) are unaffected.
 export const UNIT_HP_MULT = 2;
 

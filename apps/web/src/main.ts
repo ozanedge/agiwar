@@ -4,6 +4,9 @@ import { monuments, riverDecks } from "./scenery";
 import { drawRadar } from "./radar";
 import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
+import {fieldMenu} from "./fieldMenu";
+import {fieldOrders,groundCell,targetAt} from "./fieldOrders";
+import type {Point} from "../../../shared/front";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
 import { startFrames } from "./frames";
@@ -258,12 +261,17 @@ function centerOnBase(s: StateMsg) {
   world.y = app.screen.height*(s.you ? .42 : .63) - (isoY(mine.x, mine.y)-25)*cam.scale;
 }
 let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
-app.canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = downX = e.clientX; lastY = downY = e.clientY; unitTapped = false; });
+app.canvas.addEventListener("pointerdown", (e) => {
+  if(e.button!==0||e.ctrlKey)return;
+  dragging=true;lastX=downX=e.clientX;lastY=downY=e.clientY;unitTapped=false;
+});
+window.addEventListener("pointercancel",()=>{dragging=false;});
 window.addEventListener("pointermove", (e) => {
   if (!dragging) return;
   world.x += e.clientX - lastX; world.y += e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
 });
 window.addEventListener("pointerup", (e) => {
+  if(e.button!==0)return;
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
   if (dragging && moved < 5 && !unitTapped && pinned) { pinned = null; updateReadout(); } // click on empty map → release pin
   unitTapped = false; dragging = false;
@@ -275,20 +283,26 @@ app.canvas.addEventListener("wheel", (e) => {
   world.x = mx - (mx - world.x) * (ns / cam.scale); world.y = my - (my - world.y) * (ns / cam.scale);
   cam.scale = ns; world.scale.set(ns);
 }, { passive: false });
-// double-click the map to drop a RALLY/commitment point — forward units concentrate there (#5)
+const toWorld=({x,y}:Point)=>({x:(x-world.x)/cam.scale,y:(y-world.y)/cam.scale});
+function canOrder(){
+  return !!latestState&&!awaitingStart&&!document.body.classList.contains("in-replay")&&
+    !document.querySelector("#doctrine,#standby,#matchmaking,#endscreen.show,dialog[open]");
+}
+function primaryTap(e:{button:number;ctrlKey:boolean}){
+  return e.button===0&&!e.ctrlKey&&!menu.suppressTap()&&tactical.canvas.hidden&&canOrder();
+}
+// Double-click remains a shortcut for the same terrain-aware rally order.
 app.canvas.addEventListener("dblclick", (e) => {
-  if (!latestState) return;
-  const r = app.canvas.getBoundingClientRect();
-  const wx = (e.clientX - r.left - world.x) / cam.scale, wy = (e.clientY - r.top - world.y) / cam.scale;
-  const a = (2 * wx) / TILE_W, b = (2 * wy) / TILE_H; // invert iso: a = gx-gy, b = gx+gy
-  const gx = Math.round((a + b) / 2), gy = Math.round((b - a) / 2);
-  if (gx < 0 || gy < 0 || gx >= latestState.gridW || gy >= latestState.gridH) return;
-  sendCmd({ type: "setRally", x: gx, y: gy });
+  if(!latestState||!canOrder()||menu.suppressTap()||e.button!==0||e.ctrlKey)return;
+  const rect=app.canvas.getBoundingClientRect();
+  const point=groundCell(latestState,toWorld({x:e.clientX-rect.left,y:e.clientY-rect.top}));
+  if(point)sendCmd({type:"setRally",...point});
 });
 
 // ---- networking ----
 let engine: Worker;
 function disconnected(reason:string) {
+  menu.close();
   dock.finish();
   hideMatchmaking();
   const el=document.getElementById("endscreen")!;
@@ -322,6 +336,7 @@ function connect() {
       // Leave the HUD and live controls independent of the graphics device.
       updateHud(msg); updateInventory(msg);
       try { ops.receive(msg); } catch (e) { console.error("Operations display unavailable",e); }
+      menu.refresh();
       if (tactical.canvas.hidden) {
         try { render(msg, true); spawnUfx(msg); }
         catch(error) { graphicsFailure(error,2); }
@@ -1110,6 +1125,7 @@ function showMatchmaking() {
 function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
 function showEndscreen(won: boolean, draw: boolean) {
+  menu.close();
   dock.finish();
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
@@ -1343,7 +1359,7 @@ function render(s: StateMsg, firing = false) {
     const post=landmark?.(a,s,isoX(a.x,a.y),isoY(a.x,a.y)-elevAt(a.x,a.y,s.seed,s.gridW,s.gridH),cam.scale);
     if(post){
       post.eventMode="static";post.cursor="pointer";
-      post.on("pointertap",()=>ops.choose(a.id-1));
+      post.on("pointertap",e=>{if(primaryTap(e))ops.choose(a.id-1);});
     }
     addT(post??makeOutpost(a,s));
   }
@@ -1521,7 +1537,7 @@ function makeOutpost(a: StateMsg["outposts"][number], s: StateMsg): Graphics {
   t.anchor.set(0.5, 1); t.x = cx; t.y = (capping ? ringY - 12 : beaconY) - (a.owner >= 0 && a.hp < a.maxHp ? 16 : 8); g.addChild(t);
   g.zIndex = a.x + a.y; // sits with terrain depth
   g.eventMode="static";g.cursor="pointer";
-  g.on("pointertap",()=>ops.choose(a.id-1));
+  g.on("pointertap",e=>{if(primaryTap(e))ops.choose(a.id-1);});
   return g;
 }
 
@@ -2409,7 +2425,7 @@ function reconcileUnits(s: StateMsg, intercepts?: Map<number, Proj>) {
       const ev = e;
       holder.on("pointerover", () => { hovered = ev.u; updateReadout(); });
       holder.on("pointerout", () => { if (hovered?.id === ev.u.id) { hovered = null; updateReadout(); } });
-      holder.on("pointertap", () => { pinned = ev.u; hovered = ev.u; unitTapped = true; updateReadout(); }); // click to pin inspect
+      holder.on("pointertap", e => { if(!primaryTap(e))return; pinned = ev.u; hovered = ev.u; unitTapped = true; updateReadout(); }); // click to pin inspect
       entityLayer.addChild(holder);
       unitViews.set(u.id, e);
       placeHolder(e, s); // place new units immediately (no glide from origin)
@@ -2523,7 +2539,7 @@ const hex = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
 
 function updateReadout() {
   const u = pinned ?? hovered; // pinned (clicked) takes precedence and persists
-  if (!u || !latestState) { readoutEl.innerHTML = `<span class="sub">hover a unit to inspect · click to pin</span>`; return; }
+  if (!u || !latestState) { readoutEl.innerHTML = `<span class="sub">Click to inspect · Right-click for orders</span>`; return; }
   const s = latestState, st = UNIT_STATS[u.unit];
   const mine = u.owner === s.you;
   const b = mine ? s.bonuses : { income: 1, range: 1, hp: 1, damage: 1, armor: 0, speed: 1 }; // multipliers; we only know OUR upgrades
@@ -2870,6 +2886,33 @@ const ops=operations(stage,sendCmd,
       render(s,true);spawnUfx(s);
     }catch(error){graphicsFailure(error,2);}
   });
+const menu=fieldMenu(stage,app.canvas,{
+  pick:local=>canOrder()&&latestState
+    ?targetAt(latestState,toWorld(local),cam.scale,!tactical.canvas.hidden,id=>unitViews.get(id)?.holder)
+    :null,
+  describe:target=>canOrder()&&latestState
+    ?fieldOrders(latestState,target,pinned?.id,ops.raidPending())
+    :null,
+  stopPan:()=>{dragging=false;ops.manual();},
+  run:({action})=>{
+    const s=latestState;
+    if(!s)return;
+    switch(action.type){
+      case "inspect":
+        pinned=s.units.find(u=>u.id===action.id)??null;
+        hovered=null;updateReadout();break;
+      case "center": {
+        const {x,y}=action.point;
+        world.x=stage.clientWidth/2-isoX(x,y)*cam.scale;
+        world.y=stage.clientHeight/2-(isoY(x,y)-elevAt(x,y,s.seed,s.gridW,s.gridH)-action.lift)*cam.scale;
+        break;
+      }
+      case "operations": ops.choose(action.index);break;
+      case "front": ops.order(action);break;
+      default: sendCmd(action);
+    }
+  }
+});
 setupLighting(document.getElementById("low-flash") as HTMLButtonElement);
 const dock=commandDock(renderSankey);
 // Keep the same point under the center of the map when entering/leaving
@@ -2877,6 +2920,7 @@ const dock=commandDock(renderSankey);
 app.resize();
 let viewWidth=app.screen.width,viewHeight=app.screen.height;
 new ResizeObserver(()=>{
+  menu.close();
   if(contextLost||!stage.clientWidth||!stage.clientHeight)return;
   app.resize();
   if(latestState){
