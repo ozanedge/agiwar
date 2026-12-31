@@ -10,7 +10,7 @@ A connected bridgehead or nearby ground force lets you spend 110 credits to demo
 
 ## Unit matchups
 
-Click a unit to see its role, target class and damage against each class. The forge previews the role of your faction’s summon.
+Click a unit to see its role, target class and damage against each class. Select two artifacts to see your faction’s unit or squad on the forge platform. Click or tap the preview to enlarge it. Drag horizontally or use the arrow keys to turn the model. Low flash and reduced motion stop the automatic rotation. Inspecting a combination costs nothing until you press **Forge**.
 
 - Anti-infantry weapons deal **2×** base damage to infantry and swarms. Anti-armor weapons deal **1.6×** to vehicles, mechs, turrets, sites and HQs.
 - Only air defenses can attack aircraft. Direct rocket and missile hits always bring them down. Other anti-air weapons use the multiplier shown in the inspector.

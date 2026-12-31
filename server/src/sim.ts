@@ -5,10 +5,10 @@ import {beforeTick,afterTick,destination} from "./campaign.js";
 // (unitId, tick) so a match is fully reproducible and replayable.
 import type { Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
-import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
+import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, type ArmyMods } from "../../shared/doctrine.js";
-import { ARTIFACTS, ULTIMATES, ultimateKey } from "../../shared/ultimates.js";
+import { ARTIFACTS, ULTIMATES, ultimateKey, resolveSpawn } from "../../shared/ultimates.js";
 
 // ---- ARTIFACT DROPS + ULTIMATES ----
 const DROP_EVERY = Number(process.env.DROP_EVERY ?? 600); // ticks between artifact drops per player (~60s — rare)
@@ -468,10 +468,7 @@ function densestEnemyCluster(g: GameState, owner: number, radius: number): { x: 
 /** Spawn elite ultimate units (stat-multiplied existing types) near the owner's base. */
 function spawnElite(g: GameState, owner: number, eff: Extract<import("../../shared/ultimates.js").UltEffect, { kind: "spawn" }>): void {
   const base = g.bases[owner], dir = owner === 0 ? -1 : 1;
-  const unit = ultUnitFor(eff.unit, g.players[owner].faction); // faction-specific variant of the ultimate unit
-  const heavy = unit === "nod_dronewing"; // Heavy Gunship replaces the swarm: a single, much bigger unit
-  const count = heavy ? 1 : eff.count;
-  const scale = heavy ? 1.9 : eff.scale;
+  const {unit, count, scale} = resolveSpawn(eff, g.players[owner].faction);
   for (let i = 0; i < count; i++) {
     const x = Math.max(0, Math.min(GRID_W - 1, base.x + (i - count / 2) * 2 * GRID_SCALE));
     const y = Math.max(0, Math.min(GRID_H - 1, base.y + dir * 4 * GRID_SCALE));

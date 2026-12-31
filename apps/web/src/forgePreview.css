@@ -1,0 +1,83 @@
+#forge {flex:none}
+#forge .slot.filled {padding:3px}
+#forge .forge-ready {
+  min-width:0;padding:0 0 7px;overflow:hidden;
+  border:1px solid #77b7bb66;border-radius:8px;
+  color:#edfafa;background:linear-gradient(#101f30,#10232b);text-align:center
+}
+.forge-ready strong,.forge-role {display:block;margin:0 4px;text-wrap:balance}
+.forge-ready strong {font:700 13px/1.24 system-ui,sans-serif;margin-top:6px}
+.forge-role {font:500 11px/1.26 system-ui,sans-serif;color:#9bd9d2;margin-top:2px}
+.forge-inspect,.forge-stage {
+  display:grid;align-items:center;justify-items:center;position:relative;
+  width:100%;aspect-ratio:8/5;background:#04101a;overflow:hidden
+}
+#forge .forge-inspect {
+  padding:0;border:0;border-bottom:1px solid #51747b75;border-radius:0;
+  cursor:zoom-in
+}
+#forge .forge-inspect:hover {box-shadow:none}
+.forge-inspect canvas,.forge-stage canvas {width:100%;height:100%;position:absolute;inset:0}
+.forge-placeholder {width:28%;color:#a4e6e0;filter:drop-shadow(0 0 10px #5edac590)}
+.forge-placeholder svg {width:100%;display:block}
+.forge-zoom {
+  position:absolute;right:5px;top:5px;padding:3px;width:21px;height:21px;
+  fill:none;stroke:#c1e3df;stroke-width:2.1;border-radius:4px;background:#04131db3
+}
+.forge-inspect:hover .forge-zoom {stroke:#61ffdf;background:#153840}
+#forge .forge-ready + .send,.forge-viewer .forge-confirm {
+  font:700 14px/1.25 system-ui,sans-serif;color:#062421;border:1px solid #7bf0d5;
+  background:linear-gradient(105deg,#73ead8,#4dddb8);border-radius:6px
+}
+#forge .forge-ready + .send:hover,.forge-viewer .forge-confirm:hover {background:#82f6da}
+#forge button:focus-visible,.forge-viewer button:focus-visible {
+  outline:2px solid #afeee7;outline-offset:-3px
+}
+#app[data-layout=compact] #forge .forge-ready {
+  width:100%;max-width:285px;align-self:center
+}
+@media(max-height:800px) {
+  #app[data-layout=panels] #right:has(.forge-ready) .art {min-height:33px}
+  #app[data-layout=panels] #right:has(.forge-ready) .art .art-img {height:33px}
+  #app[data-layout=panels] #right:has(.forge-ready) .art .tg {display:none}
+}
+@media(max-height:680px) {
+  #app[data-layout=compact] #forge .forge-ready {max-width:204px}
+}
+
+.forge-viewer {
+  width:min(408px,94vw);max-height:94dvh;overflow:auto;
+  background:#091b23;color:#edfafa;border:1px solid #6caaab9c;
+  padding:0;box-shadow:0 20px 90px #0009;border-radius:15px;
+  font:14px/1.35 system-ui,sans-serif;overscroll-behavior:contain
+}
+.forge-viewer::backdrop {background:#010911b8;backdrop-filter:blur(3px)}
+.forge-viewer header {display:flex;align-items:center;justify-content:space-between;padding:14px 18px;gap:8px}
+.forge-viewer small,.forge-viewer dt {
+  font:600 11px/1.25 ui-monospace,monospace;color:#89bcbf;text-transform:uppercase;letter-spacing:.065em
+}
+.forge-viewer small {color:#6ae3cd}
+.forge-viewer h2 {font-size:21px;letter-spacing:-.02em;margin:3px 0 0}
+.forge-viewer button {border:1px solid #65899180;border-radius:7px;min-height:36px;font-weight:600}
+.forge-viewer .forge-close,.forge-spin button {font:22px/1 system-ui,sans-serif;min-width:40px}
+.forge-stage {cursor:grab;touch-action:pan-y;user-select:none}
+.forge-stage:active {cursor:grabbing}
+.forge-spin:not([hidden]) {display:flex;justify-content:center;gap:8px;padding:8px;background:#04101a}
+.forge-spin button:nth-child(2) {font:600 13px system-ui,sans-serif;min-width:140px}
+.forge-info {padding:16px 18px 18px}
+.forge-info strong {color:#84e3cf}
+.forge-info p {margin:3px 0 0;color:#c0d3d9}
+.forge-info dl {
+  display:grid;grid-template-columns:1fr 1.35fr 1fr;
+  border-block:1px solid #59808a52;margin:14px 0;padding:11px 0;text-align:center
+}
+.forge-info dl div+div {border-left:1px solid #59808a52}
+.forge-info dd {font-weight:700;margin:3px 0 0;font-size:17px}
+.forge-info .forge-confirm {width:100%;min-height:42px}
+@media(max-height:580px) and (min-width:660px) {
+  .forge-viewer[open] {width:min(94vw,790px);display:grid;grid-template-columns:1.15fr 1fr;align-items:center}
+  .forge-viewer header {grid-column:2;grid-row:1}
+  .forge-viewer .forge-stage {grid-column:1;grid-row:1/3}
+  .forge-viewer .forge-info {grid-column:2;grid-row:2/4;padding-top:0}
+  .forge-viewer .forge-spin {grid-column:1;grid-row:3}
+}

@@ -4,8 +4,7 @@
 // any TWO (incl. two of the same) FORGES an ultimate: a powerful effect that then fires on a timer for
 // the rest of the match. 5 types, combined two-at-a-time WITH repetition = 15 distinct ultimates.
 //
-// Pure data (only a UnitType import) so server + client share it.
-import type { UnitType } from "./units.js";
+import { type UnitType, type Faction, ultUnitFor } from "./units.js";
 
 // ---- the five artifacts ----
 export interface ArtifactType {
@@ -32,6 +31,13 @@ export type UltEffect =
   | { kind: "strike"; radius: number; damage: number; disableTicks?: number; pull?: boolean; dotTicks?: number }
   | { kind: "spawn"; unit: UnitType; count: number; hpMult: number; dmgMult: number; slowMult: number; scale: number; regen?: number }
   | { kind: "heal"; amount: number; aoeDamage: number; radius: number };
+
+// Match the preview, active ultimate label and actual battlefield deployment.
+export function resolveSpawn(effect: Extract<UltEffect, {kind:"spawn"}>, faction: Faction) {
+  const unit = ultUnitFor(effect.unit, faction);
+  const heavy = unit === "nod_dronewing"; // One Heavy Gunship replaces the drone swarm.
+  return { unit, count: heavy ? 1 : effect.count, scale: heavy ? 1.9 : effect.scale };
+}
 
 export interface Ultimate {
   id: string; // sorted-pair key, e.g. "0-0", "1-3"
