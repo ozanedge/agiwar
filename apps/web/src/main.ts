@@ -17,12 +17,14 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Container, Graphics, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTION_META } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, FACTION_META } from "../../../shared/units.js";
 import { leaveBattle } from "./leaveBattle";
 import { showArmyPicker } from "./armyPicker";
 import { armyFor, modsFor, unitCost, unitSpeedFactor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
-import { ARTIFACTS, ULTIMATES, ultimateFor, resolveSpawn, type Ultimate } from "../../../shared/ultimates.js";
+import { forgePlan, waveName } from "../../../shared/armory";
+import { insignia } from "./armyArt";
+import { ARTIFACTS, ULTIMATES, ultimateFor, type Ultimate } from "../../../shared/ultimates.js";
 import { beamEnvelope, lightLevel, lowFlash, setupLighting } from "./lighting";
 import { Fx, RAMP } from "./fx";
 
@@ -395,24 +397,13 @@ const ART_ICON: Record<string, string> = {
   bloom: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 21 V11" stroke="currentColor" stroke-width="2"/><path d="M12 12 C12 7 8 5 4 6 C5 11 9 13.5 12 12 Z" fill="currentColor" opacity=".8"/><path d="M12 14 C12 9 16 7 20 8 C19 13 15 15.5 12 14 Z" fill="currentColor"/></svg>`,
   void: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="currentColor" opacity=".18"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1"/><path d="M12 3 A9 9 0 0 1 21 12 A6 6 0 0 0 12 6 A3 3 0 0 1 15 9" fill="currentColor" opacity=".75"/><circle cx="12" cy="12" r="2.6" fill="#0a0f16"/></svg>`,
 };
-// a distinct icon per ULTIMATE (keyed by sorted pair id) — drawn in currentColor (purple via CSS)
-const ULT_ICON: Record<string, string> = {
-  "0-0": `<svg viewBox="0 0 24 24" fill="none"><path d="M22 12 L8 7 L12 12 L8 17 Z" fill="currentColor"/><path d="M2 12 H8" stroke="currentColor" stroke-width="1.6"/></svg>`,
-  "1-1": `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="10" width="14" height="6" rx="1" fill="currentColor"/><rect x="7" y="6" width="6" height="4" rx="1" fill="currentColor"/><rect x="12" y="7" width="9" height="1.6" fill="currentColor"/><g fill="currentColor"><circle cx="6" cy="18" r="1.4"/><circle cx="10" cy="18" r="1.4"/><circle cx="14" cy="18" r="1.4"/></g></svg>`,
-  "2-2": `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2 L6 13 H10 L8 22 L18 9 H12 Z" fill="currentColor"/></svg>`,
-  "3-3": `<svg viewBox="0 0 24 24" fill="none"><g fill="currentColor"><circle cx="7" cy="8" r="2"/><circle cx="14" cy="6" r="1.6"/><circle cx="17" cy="12" r="2.2"/><circle cx="10" cy="14" r="2"/><circle cx="15" cy="17" r="1.6"/><circle cx="6" cy="16" r="1.5"/></g></svg>`,
-  "4-4": `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1"/><path d="M12 3 A9 9 0 0 1 21 12 A6 6 0 0 0 12 6 A3 3 0 0 1 15 9" fill="currentColor" opacity=".8"/><circle cx="12" cy="12" r="2.6" fill="#0a0f16"/></svg>`,
-  "0-1": `<svg viewBox="0 0 24 24" fill="none"><ellipse cx="11" cy="14" rx="6" ry="3" fill="currentColor"/><path d="M3 9 H21" stroke="currentColor" stroke-width="1.6"/><path d="M12 9 V11" stroke="currentColor" stroke-width="1.4"/><path d="M17 14 H22 V16" stroke="currentColor" stroke-width="1.4"/></svg>`,
-  "0-2": `<svg viewBox="0 0 24 24" fill="none"><path d="M22 12 L9 7 L13 12 L9 17 Z" fill="currentColor"/><path d="M6 4 L2 12 H5 L3 20 L10 10 H6 Z" fill="currentColor" opacity=".85"/></svg>`,
-  "0-3": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5 7 l2 2 l2 -2"/><path d="M11 5 l2 2 l2 -2"/><path d="M15 11 l2 2 l2 -2"/><path d="M8 13 l2 2 l2 -2"/><path d="M13 17 l2 2 l2 -2"/></svg>`,
-  "0-4": `<svg viewBox="0 0 24 24" fill="none"><path d="M21 6 L9 10 L12.5 12 L10.5 15.5 Z" fill="currentColor"/><path d="M2 21 L11.5 11.5" stroke="currentColor" stroke-width="1.6"/></svg>`,
-  "1-2": `<svg viewBox="0 0 24 24" fill="none"><rect x="8" y="10" width="8" height="7" rx="1" fill="currentColor"/><path d="M9 17 L7 21 M15 17 L17 21" stroke="currentColor" stroke-width="1.6"/><path d="M12 2 L9 8 H12 L11 12 L15 6 H12 Z" fill="currentColor"/></svg>`,
-  "1-3": `<svg viewBox="0 0 24 24" fill="none"><rect x="8" y="7" width="8" height="11" rx="2" fill="currentColor"/><circle cx="12" cy="5" r="2" fill="currentColor"/><path d="M19 8 V12 M17 10 H21" stroke="currentColor" stroke-width="1.7"/></svg>`,
-  "1-4": `<svg viewBox="0 0 24 24" fill="none"><rect x="4" y="8" width="16" height="6" rx="1" fill="currentColor"/><rect x="3" y="15" width="18" height="4" rx="2" fill="currentColor" opacity=".7"/><rect x="9" y="5" width="6" height="3" fill="currentColor"/></svg>`,
-  "2-3": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><circle cx="5" cy="8" r="1.8"/><circle cx="19" cy="9" r="1.8"/><circle cx="8" cy="19" r="1.8"/><circle cx="17" cy="18" r="1.8"/><path d="M12 12 L5 8 M12 12 L19 9 M12 12 L8 19 M12 12 L17 18"/></svg>`,
-  "2-4": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 2 V22 M2 12 H22 M5 5 L19 19 M19 5 L5 19"/></svg>`,
-  "3-4": `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="10" r="6" fill="currentColor"/><circle cx="10" cy="9.5" r="1.3" fill="#0a0f16"/><circle cx="14" cy="9.5" r="1.3" fill="#0a0f16"/><rect x="9.2" y="15" width="5.6" height="4" rx="1" fill="currentColor"/></svg>`,
-};
+// Each active wave carries the colors of its two ingredients.
+function pairIcon(ult: Ultimate) {
+  const [left,right]=ult.pair.map(i=>hexCss(ARTIFACTS[i].color));
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M11 1 2 10l9 13z" fill="${left}"/><path d="M13 1l9 9-9 13z" fill="${right}"/>
+    <path d="M11 1 2 10h20l-9-9z" fill="#ffffff40"/></svg>`;
+}
 // ---- FORGE BENCH: two slots; click a card to drop it in a slot, click a slot to clear it ----
 let slotA: number | null = null, slotB: number | null = null;
 const usedOf = (t: number) => (slotA === t ? 1 : 0) + (slotB === t ? 1 : 0);
@@ -434,12 +425,13 @@ const ultRows: { bar: HTMLElement; secs: HTMLElement }[] = [];
 function updateInventory(s: StateMsg) {
   const inv = s.artifacts ?? [0, 0, 0, 0, 0];
   // A newly harvested artifact updates the counts without interrupting the turntable.
-  const pair = s.faction + "|" + slotA + "," + slotB;
+  const identity = s.faction + "|" + s.armyDoctrine;
+  const pair = identity + "|" + slotA + "," + slotB;
   const sig = inv.join(",") + "|" + pair;
   if (sig !== lastCardSig) { lastCardSig = sig; renderCards(inv); }
   if (pair !== lastForgeSig) { lastForgeSig = pair; renderForge(); }
   const us = s.ultimates ?? [];
-  const usig = us.map((u) => u.id).join(",");
+  const usig = identity + "|" + us.map((u) => u.id).join(",");
   if (usig !== lastUltSig) { lastUltSig = usig; renderUlts(us); }
   for (let i = 0; i < us.length; i++) {
     const r = ultRows[i]; if (!r) continue;
@@ -450,14 +442,21 @@ function updateInventory(s: StateMsg) {
 }
 function renderCards(inv: number[]) {
   invGrid.replaceChildren();
+  const single = slotA === null ? slotB : slotB === null ? slotA : null;
+  const partner = single === null ? null : ARTIFACTS[single];
   ARTIFACTS.forEach((a, i) => {
     const have = inv[i] ?? 0, used = usedOf(i), avail = have - used;
     const el = document.createElement("button");
-    el.className = "art" + (used ? " sel" : "") + (have === 0 ? " empty" : "");
+    const result = partner && myPlan(ultimateFor(partner.id,i));
+    if (partner && result) {
+      el.title = partner.name+" + "+a.name+" · "+waveName(result)+" · "+roleName(result.unit);
+      el.setAttribute("aria-label", a.name+", "+avail+" available. Forges "+waveName(result));
+    }
+    el.className = "art" + (result ? " pairing" : "") + (used ? " sel" : "") + (have === 0 ? " empty" : "");
     el.innerHTML = `<span class="art-img" style="background:radial-gradient(circle at 50% 38%, ${hexCss(a.color)}33, #070c12 76%)">`
       + `<span class="ico" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</span>`
       + `<span class="ct">${avail}</span></span>`
-      + `<span class="meta"><span class="nm">${a.name}</span><span class="tg">${a.tag}</span></span>`;
+      + `<span class="meta"><span class="nm">${a.name}</span><span class="tg">${result ? result.name : a.tag}</span></span>`;
     el.onclick = () => clickArt(i, inv);
     invGrid.appendChild(el);
   });
@@ -467,18 +466,17 @@ function slotHtml(t: number | null): string {
   const a = ARTIFACTS[t];
   return `<button class="slot filled" aria-label="Remove ${a.name}" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</button>`;
 }
-// Equipment roster of the army in the current match.
-const myFaction = (): Faction => (latestState?.faction ?? "anthropic");
-// an ultimate's display name = the faction-specific unit it summons (e.g. Mammoth Tank vs Tiberium Behemoth).
-function ultDisplayName(ult: Ultimate): string {
-  if (ult.effect.kind !== "spawn") return ult.name;
-  const {unit, count} = resolveSpawn(ult.effect, myFaction());
-  return UNIT_STATS[unit].label + (count > 1 ? ` ×${count}` : "");
+function myPlan(ult: Ultimate) {
+  return forgePlan(ult.id, latestState?.armyDoctrine, latestState?.faction ?? "anthropic");
 }
 function renderForge() {
   forgeView?.destroy();
   forgeView = null;
   forgeEl.replaceChildren();
+  const army=armyFor(latestState?.armyDoctrine);
+  const title=document.getElementById("armory-title")!;
+  title.innerHTML = army ? `<svg viewBox="0 0 32 22" aria-hidden="true"><path fill-rule="evenodd" d="${insignia[army.id]}"/></svg>${army.name} Forge` : "Forge Ultimate";
+  document.getElementById("right")!.style.setProperty("--forge-color",army?.color ?? "#5de8cb");
   const bench = document.createElement("div"); bench.className = "bench";
   bench.innerHTML = slotHtml(slotA) + `<span class="plus">+</span>` + slotHtml(slotB);
   const slots = bench.querySelectorAll(".slot");
@@ -496,17 +494,24 @@ function renderForge() {
       if (latestState) updateInventory(latestState);
     };
     btn.onclick = forge;
-    if (ult?.effect.kind === "spawn") {
+    const plan = myPlan(ult);
+    if (plan) {
       forgeView = forgePreview(prev, {
-        ...resolveSpawn(ult.effect, myFaction()), armyId: latestState?.armyDoctrine, name: ultDisplayName(ult), seconds: ult.intervalSec, forge,
+        ...plan, armyId: latestState?.armyDoctrine, seconds: ult.intervalSec, forge,
         colors: [hexCss(ARTIFACTS[a].color), hexCss(ARTIFACTS[b].color)],
-        icon: ULT_ICON[ult.id] ?? "",
+        icon: pairIcon(ult),
       });
     } else {
       prev.textContent = ult.name + " · " + ult.blurb;
     }
   } else {
-    prev.innerHTML = `<span class="fb">Select two artifacts to preview a unit. You can use two of the same kind.</span>`;
+    const hint=document.createElement("span");
+    hint.className="fb";
+    hint.textContent = slotA != null || slotB != null
+      ? "Choose a second artifact. Each card shows what it will forge."
+      : army ? "Combine two artifacts to deploy "+army.forges+". Matching pairs work too."
+      : "Select two artifacts to preview a unit. You can use two of the same kind.";
+    prev.append(hint);
     btn.disabled = true;
   }
   forgeEl.append(bench, prev, btn);
@@ -517,8 +522,11 @@ function renderUlts(us: StateMsg["ultimates"]) {
   ultsEl.replaceChildren(); ultRows.length = 0;
   for (const act of us) {
     const ult = ULTIMATES[act.id];
+    if (!ult) continue;
+    const plan = myPlan(ult);
     const el = document.createElement("div"); el.className = "ult";
-    el.innerHTML = `<span class="uico">${ULT_ICON[act.id] ?? ""}</span><span class="un">${ult ? ultDisplayName(ult) : act.id}</span><span class="uc"><i></i></span><span class="us"></span>`;
+    el.title = ult.pair.map(i=>ARTIFACTS[i].name).join(" + ") + (plan ? " · "+roleName(plan.unit) : "");
+    el.innerHTML = `<span class="uico">${pairIcon(ult)}</span><span class="un">${plan ? waveName(plan) : ult.name}</span><span class="uc"><i></i></span><span class="us"></span>`;
     ultsEl.appendChild(el);
     ultRows.push({ bar: el.querySelector(".uc i") as HTMLElement, secs: el.querySelector(".us") as HTMLElement });
   }
@@ -2510,14 +2518,15 @@ function updateReadout() {
   const mine = u.owner === s.you;
   const armyId = s.armies?.[u.owner] ?? (mine ? s.armyDoctrine : undefined);
   const army = armyFor(armyId);
-  const move = +(st.moveEvery / unitSpeedFactor(u.unit, modsFor(armyId))).toFixed(2);
+  const forged = u.forgeId ? forgePlan(u.forgeId,armyId,s.factions?.[u.owner] ?? s.faction) : undefined;
+  const move = +(st.moveEvery * (forged?.slowMult ?? 1) / unitSpeedFactor(u.unit, modsFor(armyId))).toFixed(2);
   const b = mine ? s.bonuses : { income: 1, range: 1, hp: 1, damage: 1, armor: 0, speed: 1 }; // multipliers; we only know OUR upgrades
   const pct = (m: number) => Math.round((m - 1) * 100); // multiplier → +% for display
   const lv = (k: string) => (mine ? s.invest[k as keyof typeof s.invest] || 0 : 0);
   const h = heightAt(u.x, u.y, s.seed, s.gridW, s.gridH);
   const hg = highGroundBonus(h); // high-ground range/sight bonus on this tile
   const ground = h >= 0.60 ? `<span class="hi">⛰ high ground</span> +${hg} rng/sight` : h < 0.40 ? `<span class="sub">↓ low ground</span>` : `level ground`;
-  const effDmg = Math.round(st.dmg * b.damage), effRange = Math.round(st.range * b.range);
+  const effDmg = Math.round(st.dmg * b.damage * (forged?.dmgMult ?? 1)), effRange = Math.round(st.range * b.range);
   const vision = Math.min(VISION_CAP, (effRange + hg) * VISION_MULT);
   const teamCol = mine ? "#00ffd1" : "#ff6b80";
 
@@ -2556,7 +2565,7 @@ function updateReadout() {
   }).join("");
   readoutEl.innerHTML =
     `<div class="uc">` +
-    `<div class="uc-hd"><span class="uc-name">${st.label}</span><span class="uc-id">#${u.id}</span>` +
+    `<div class="uc-hd"><span class="uc-name">${forged?.name ?? st.label}</span><span class="uc-id">#${u.id}</span>` +
     `<span class="uc-badge" style="color:${teamCol};border-color:${teamCol}">${mine ? "YOURS" : "ENEMY"}</span>` +
     `${pinned ? `<span class="uc-pin">📌 pinned</span>` : ""}</div>` +
     `<div class="uc-doctrine">${doctrine}</div>` +
@@ -2572,7 +2581,7 @@ function updateReadout() {
     stat("Move", st.stationary ? "stationary" : `every ${move}t${st.flying ? " ✈" : ""}`, b.speed > 1 ? `+${pct(b.speed)}%` : "") +
     `</div>` +
     `<div class="uc-ups"><div class="uc-ups-h">${mine ? "RESEARCH ON THIS UNIT" : "ENEMY · RESEARCH UNKNOWN"}</div>${mine ? upRows : ""}</div>` +
-    `<div class="uc-foot">${army ? army.name+" · " : ""}${ground} · cost ${unitCost(u.unit,armyId)} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
+    `<div class="uc-foot">${army ? army.name+" · " : ""}${ground} · ${forged ? "Forged" : "cost "+unitCost(u.unit,armyId)} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
     `</div>`;
 }
 

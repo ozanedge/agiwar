@@ -5,7 +5,8 @@ import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, startResearch, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
-import { ULTIMATES, tankScale } from "../../shared/ultimates.js";
+import { forgePlan, waveName } from "../../shared/armory.js";
+import { ULTIMATES, tankScale, ultimateFor } from "../../shared/ultimates.js";
 import { DEFAULT_BUILD_RADIUS, UNIT_STATS, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
 import { compilePolicies } from "./compiler.js";
@@ -508,10 +509,13 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   }
 
   if (msg.type === "forgeUltimate") {
-    const ult = ULTIMATES[`${Math.min(msg.a, msg.b)}-${Math.max(msg.a, msg.b)}`];
+    if (!room.started) return;
     if (forgeUltimate(g, player, msg.a, msg.b)) {
+      const ult = ultimateFor(msg.a, msg.b);
+      const p = g.players[player];
+      const plan = forgePlan(ult.id, p.armyDoctrine, p.faction);
       sendState(ws, g, player); // refresh inventory + ultimates
-      send(ws, { type: "notice", level: "info", text: `⚡ Forged ULTIMATE: ${ult?.name ?? "?"}.` });
+      send(ws, { type: "notice", level: "info", text: `⚡ Forged ${plan ? waveName(plan) : ult.name}.` });
       // single-player: 5s later the bot opponent forges a RANDOM ultimate from its own army, so the AI keeps pace.
       const foe = player === 0 ? 1 : 0;
       if (room.bot && !room.members.some((m) => m.player === foe)) {

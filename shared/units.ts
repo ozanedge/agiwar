@@ -2,6 +2,8 @@
 // its CAMP (doctrine) sets its behavior. You pick both when you create a troop.
 import type { OutpostBonusKind } from "./types.js";
 export type UnitType =
+  | "flakTrooper" | "marksman" | "laserTrooper" | "flakTank"
+  | "flakTower" | "arcTower" | "railTower" | "siegeTower"
   // ANTHROPIC (GDI-style) base + ultimate units — durable, powerful, slower.
   | "gunner" | "rocket" | "tank" | "humvee" | "drone" | "turret" | "baseturret"
   | "jet" | "interceptor" | "wraith" | "gunship" | "dronewing" | "firejet"
@@ -46,6 +48,8 @@ export const ROLE_NAMES: Record<CombatRole, string> = {
 };
 export interface UnitTypeStats {
   role: CombatRole;
+  /** A specialized loadout can reuse a deployed model with a different weapon. */
+  model?: UnitType;
   label: string;
   maxHp: number;
   /** move one cell every N ticks — lower is faster. */
@@ -80,6 +84,24 @@ export interface UnitTypeStats {
 
 export const UNIT_STATS: Record<UnitType, UnitTypeStats> = {
   // range is in (fine) cells = GRID_SCALE × the old coarse reach, so physical attack range is unchanged.
+  // Forge-only weapons. Each keeps a single combat specialty and uses the
+  // normal target selection, movement, research and weapon effects.
+  flakTrooper: { label:"Flak Trooper", model:"rocket", role:"air", family:"gunner", summon:true,
+    maxHp:17, moveEvery:4, attackEvery:3, dmg:5, cost:0, range:24, accuracy:.86, blurb:"rapid flak bursts against aircraft" },
+  marksman: { label:"Rail Marksman", model:"nod_rocket", role:"armor", family:"gunner", summon:true,
+    maxHp:11, moveEvery:5, attackEvery:8, dmg:16, cost:0, range:36, accuracy:.9, blurb:"long-range rail fire against armor and buildings" },
+  laserTrooper: { label:"Laser Trooper", model:"gunner", role:"infantry", family:"gunner", summon:true,
+    maxHp:14, moveEvery:4, attackEvery:3, dmg:6, cost:0, range:18, accuracy:.9, blurb:"focused anti-infantry beams, vulnerable at close range" },
+  flakTank: { label:"Flak Tank", model:"tank", role:"air", family:"tank", summon:true,
+    maxHp:56, moveEvery:6, attackEvery:3, dmg:7, cost:0, range:32, accuracy:.86, blurb:"mobile air defense with twin autocannons" },
+  flakTower: { label:"Flak Tower", role:"air", family:"turret", summon:true, building:true, stationary:true,
+    maxHp:58, moveEvery:9999, attackEvery:3, dmg:8, cost:0, range:52, accuracy:.91, blurb:"long-range flak protects the position from aircraft" },
+  arcTower: { label:"Arc Tower", role:"infantry", family:"turret", summon:true, building:true, stationary:true,
+    maxHp:21, moveEvery:9999, attackEvery:1, dmg:4, cost:0, range:32, accuracy:.9, blurb:"rapid electrical arcs sweep nearby infantry" },
+  railTower: { label:"Rail Tower", role:"armor", family:"turret", summon:true, building:true, stationary:true,
+    maxHp:20, moveEvery:9999, attackEvery:8, dmg:30, cost:0, range:58, accuracy:.91, blurb:"piercing rail fire breaks armor from a distance" },
+  siegeTower: { label:"Siege Battery", role:"armor", family:"turret", summon:true, building:true, stationary:true,
+    maxHp:33, moveEvery:9999, attackEvery:10, dmg:18, cost:0, range:70, accuracy:.79, blurb:"long-range artillery punishes armor and structures" },
   // ANTHROPIC (GDI) base roster — conventional, durable, costlier.
   gunner: { label: "Minigunner",        role: "infantry",    maxHp: 28,    moveEvery: 4, attackEvery: 3, dmg: 3, cost: 50, range: 4, accuracy: 0.72, family: "gunner", blurb: "minigun tears through infantry, weak against armor" },
   rocket: { label: "Rocket Trooper",    role: "armorAir",    maxHp: 16,    moveEvery: 4, attackEvery: 7, dmg: 8, cost: 110, range: 8, accuracy: 0.82, family: "gunner", blurb: "fragile anti-tank and air specialist, slow reload" },
@@ -182,6 +204,8 @@ export const visionOf = (u: UnitType) => Math.min(VISION_CAP, UNIT_STATS[u].rang
 // Simulation and rendering share one exhaustive weapon roster.
 export type WClass = "mg" | "hmg" | "gatling" | "autocannon" | "cannon" | "heavy" | "artillery" | "rocket" | "mlrs" | "missile" | "flame" | "laser" | "obelisk" | "tesla" | "rail";
 const WEAPON_OF: Record<UnitType, WClass> = {
+  flakTrooper:"autocannon", marksman:"rail", laserTrooper:"laser", flakTank:"autocannon",
+  flakTower:"autocannon", arcTower:"tesla", railTower:"rail", siegeTower:"artillery",
   gunner: "mg", spitter: "mg", nod_spitter: "rocket", rocket: "rocket", nod_rocket: "rocket", nod_bike: "rocket", nod_flamer: "flame",
   humvee: "hmg", nod_buggy: "hmg", devourer: "hmg", nod_devourer: "rocket", titan: "hmg", nod_titan: "autocannon",
   turret: "autocannon", nod_turret: "gatling", baseturret: "heavy", warmech: "autocannon", nod_warmech: "cannon",

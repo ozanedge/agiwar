@@ -57,6 +57,7 @@ export interface UnitState {
   /** short label of the active override, for the client readout. "" when native. */
   overrideLabel: string;
   // ULTIMATE-spawned elites + status effects (all optional; absent on normal units)
+  forgeId?: string; // artifact pair for a specialized unit or emplacement
   scale?: number; // render size multiplier (mammoth/titan look big)
   dmgMult?: number; // attack-damage multiplier
   slowMult?: number; // move-cadence multiplier (>1 = slower)

@@ -89,3 +89,16 @@
   .army-panel .army-countdown {grid-template-columns:0 34px;column-gap:0}
   .army-countdown span {display:none}
 }
+.army-panel .army-body {flex:1;min-width:0;align-self:stretch}
+.army-panel .army-forges {
+  display:flex;gap:6px;align-items:center;color:var(--army);
+  font:600 14px/1.25 system-ui,sans-serif;margin-top:auto;padding-top:6px
+}
+.army-forges svg {width:15px;height:18px;stroke:currentColor;fill:none;stroke-width:1.5;flex:none}
+@media(max-width:555px),(max-height:560px) {
+  .army-panel .army-forges {font-size:12px;padding-top:2px;gap:4px}
+  .army-forges svg {width:12px}
+}
+@media(max-height:420px) {
+  .army-panel .army-forges {display:none}
+}

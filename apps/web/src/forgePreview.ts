@@ -1,17 +1,20 @@
-import { modsFor, unitHpFactor } from "../../../shared/doctrine";
+import { waveName, type ForgePlan } from "../../../shared/armory";
+import { armyFor, modsFor, unitHpFactor } from "../../../shared/doctrine";
 import "./forgePreview.css";
-import { UNIT_STATS, UNIT_HP_MULT, roleName, type UnitType } from "../../../shared/units";
+import { UNIT_STATS, UNIT_HP_MULT, roleName } from "../../../shared/units";
 import { lowFlash } from "./lighting";
 import { loadSheet } from "./unitSheets";
 import { drawPlatform, drawProjection, modelBounds } from "./unitProjection";
 
-type Recipe = {
-  armyId?: string; name: string; unit: UnitType; count: number; seconds: number;
+type Recipe = ForgePlan & {
+  armyId?: string; seconds: number;
   icon: string; colors: [string,string]; forge: () => void;
 };
 
 export function forgePreview(host: HTMLElement, recipe: Recipe) {
-  const {unit, name, count, seconds, colors, icon} = recipe;
+  const {unit, count, seconds, colors, icon} = recipe;
+  const name = waveName(recipe);
+  const army = armyFor(recipe.armyId);
   const stats = UNIT_STATS[unit];
   const role = roleName(unit);
   const rail = document.getElementById("right")!;
@@ -81,8 +84,16 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
     const view = dialog = document.createElement("dialog");
     view.className = "forge-viewer";
     view.setAttribute("aria-labelledby","forge-title");
+    const traits = [];
+    const pct = (factor:number) => (factor>1 ? "+" : "")+Math.round((factor-1)*100)+"%";
+    if (recipe.hpMult!==1) traits.push(pct(recipe.hpMult)+" HP");
+    if (recipe.dmgMult!==1) traits.push(pct(recipe.dmgMult)+" damage");
+    if (recipe.slowMult!==1) traits.push(pct(1/recipe.slowMult)+" speed");
+    if (recipe.regen) traits.push("Repairs "+Number((recipe.regen*10).toFixed(2))+" HP/s");
+    const baseHp = Math.round(stats.maxHp * UNIT_HP_MULT * unitHpFactor(unit,modsFor(recipe.armyId)));
+    const location = stats.building ? "Fortifies your furthest connected outpost, or your HQ." : "";
     view.innerHTML = `
-      <header><div><small>Ultimate preview</small><h2 id="forge-title">${name}</h2></div>
+      <header><div><small>${army ? army.name+" · "+army.specialty : "Ultimate preview"}</small><h2 id="forge-title">${name}</h2></div>
         <button class="forge-close" aria-label="Close preview" autofocus>×</button></header>
       <div class="forge-stage"></div>
       <div class="forge-spin">
@@ -92,11 +103,12 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
       </div>
       <div class="forge-info">
         <strong>${role}</strong>
-        <p>${stats.blurb[0].toUpperCase() + stats.blurb.slice(1)}.</p>
+        <p>${stats.label} · ${stats.blurb}. ${location}</p>
+        ${traits.length ? '<p class="forge-traits">'+traits.join(" · ")+'</p>' : ""}
         <dl><div><dt>Per wave</dt><dd>${count}</dd></div>
-        <div><dt>Base HP each</dt><dd>${Math.round(stats.maxHp * UNIT_HP_MULT * unitHpFactor(unit,modsFor(recipe.armyId)))}</dd></div>
+        <div><dt>Base HP each</dt><dd>${Math.round(baseHp * recipe.hpMult)}</dd></div>
         <div><dt>Cycle</dt><dd>${seconds}s</dd></div></dl>
-        <button class="forge-confirm">Forge ${stats.label}</button>
+        <button class="forge-confirm">Forge ${recipe.name}</button>
       </div>`;
     const spin = view.querySelector<HTMLElement>(".forge-spin")!;
     const [left, toggle, right] = spin.querySelectorAll("button");

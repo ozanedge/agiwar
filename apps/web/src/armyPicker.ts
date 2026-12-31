@@ -48,6 +48,7 @@ export function showArmyPicker(select:(army:Army)=>void, leave:()=>void) {
         <span class="army-class"><svg viewBox="0 0 32 22" aria-hidden="true"><path fill-rule="evenodd" d="${insignia[army.id]}"/></svg>${army.specialty}</span>
         <strong>${army.name}<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></strong>
         <span class="army-perk">${army.perk}</span>
+        <span class="army-forges"><svg viewBox="0 0 18 20" aria-hidden="true"><path d="M9 1 17 8 9 19 1 8zM1 8h16M9 1 6 8l3 11 3-11z"/></svg>Forges ${army.forges}</span>
       </span>`;
     button.onclick=()=>choose(army);
     grid.append(button);

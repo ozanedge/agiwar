@@ -38,6 +38,7 @@ export const DEFAULT_BUDGET: ArmyBudget = { aggressive: 30, recon: 12, defensive
 export interface Army {
   id: "kestrel" | "ember" | "ironclad" | "citadel";
   name: string;
+  forges: string;
   specialty: "Air" | "Infantry" | "Vehicles" | "Buildings";
   perk: string;
   color: string;
@@ -51,14 +52,14 @@ export interface Army {
 
 export const ARMIES: readonly Army[] = [
   {
-    id:"kestrel", name:"Kestrel", specialty:"Air", color:"#78ceff", roster:"anthropic",
+    id:"kestrel", name:"Kestrel", specialty:"Air", forges:"aircraft", color:"#78ceff", roster:"anthropic",
     perk:"Start with a gunship. Get another free every 90 seconds.",
     budget:{aggressive:32,recon:13,defensive:13,builder:13,turret:8}, mods:{},
     opening:[["aggressive","gunship"],["aggressive","gunner"],["aggressive","rocket"],["recon","drone"],["defensive","tank"]],
     attackMix:{gunner:70,rocket:30}, support:{unit:"gunship",seconds:90},
   },
   {
-    id:"ember", name:"Ember", specialty:"Infantry", color:"#ff9871", roster:"openai",
+    id:"ember", name:"Ember", specialty:"Infantry", forges:"infantry squads", color:"#ff9871", roster:"openai",
     perk:"Infantry cost 20% less and move 15% faster.",
     budget:{aggressive:44,recon:8,defensive:10,builder:11,turret:6},
     mods:{infantryCostMult:.8,infantrySpeedMult:1.15},
@@ -66,14 +67,14 @@ export const ARMIES: readonly Army[] = [
     attackMix:{nod_flamer:70,nod_rocket:30},
   },
   {
-    id:"ironclad", name:"Ironclad", specialty:"Vehicles", color:"#f6cc72", roster:"anthropic",
+    id:"ironclad", name:"Ironclad", specialty:"Vehicles", forges:"armored vehicles", color:"#f6cc72", roster:"anthropic",
     perk:"Ground vehicles have 25% more HP. Tanks lead the attack.",
     budget:{aggressive:36,recon:7,defensive:17,builder:12,turret:7}, mods:{vehicleHpMult:1.25},
     opening:[["aggressive","tank"],["aggressive","gunner"],["aggressive","rocket"],["defensive","tank"],["builder","humvee"],["recon","drone"]],
     attackMix:{gunner:40,rocket:25,tank:35},
   },
   {
-    id:"citadel", name:"Citadel", specialty:"Buildings", color:"#bcabff", roster:"openai",
+    id:"citadel", name:"Citadel", specialty:"Buildings", forges:"defenses", color:"#bcabff", roster:"openai",
     perk:"HQ and turrets have 25% more HP. Turrets cost 25% less.",
     budget:{aggressive:22,recon:8,defensive:18,builder:11,turret:20},
     mods:{turretCostMult:.75,turretHpMult:1.25,hqHpMult:1.25},
