@@ -24,7 +24,10 @@
   padding:9px 8px;min-height:38px;border-radius:5px;box-shadow:none;text-shadow:none;
 }
 #field-menu svg{width:17px;height:17px;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#field-menu button:is([data-icon=blast],[data-icon=plane],[data-icon=tower]) small{color:#ffcb75}
+#field-menu button:is([data-icon=blast],[data-icon=plane],[data-icon=tower],[data-icon=cluster],[data-icon=siege]) small{color:#ffcb75}
+#field-menu button:is([data-icon=cluster],[data-icon=siege]):enabled svg{stroke:#ffb36d}
+#field-menu button[data-icon=cluster]{border-top:1px solid #92c3bc35;margin-top:3px}
+#field-menu button:enabled em{color:#b7d9cf}
 #field-menu button:is([data-icon=blast],[data-icon=attack],[data-icon=plane]) svg{stroke:#ff9d86}
 #field-menu button:is(:hover,:focus-visible):enabled{background:#19504d;cursor:pointer}
 #field-menu button:focus-visible{outline:1px solid #63ffdf;outline-offset:-1px}

@@ -54,6 +54,19 @@ If credits are short, automatic production pauses while you save. Select the sam
 
 Select **Leave** (the flag in the top bar) or the × on the army picker. **Keep playing** dismisses the dialog. **Surrender** concedes the match and shows the results and replay. **Quit to menu** ends the match and returns to the invite screen. Both choices clear the solo save or award your online opponent a win. The battle continues while the dialog is open. Leaving the matchmaking queue before pairing is free.
 
+## Fire support
+
+Right-click or hold near a group of enemies. Hover or focus a weapon to preview its footprint. Each order needs at least one spotted ground enemy or enemy outpost inside the circle. Select the weapon to commit at that location. Lead moving targets. Both sides see the incoming fire on the field and map.
+
+| Weapon | Credits | Radius | Impact times | Best against |
+| --- | ---: | ---: | --- | --- |
+| Cluster barrage | 300 | 64 cells | 2.5s, 3.3s, 4.1s | Packed infantry |
+| Siege missile | 380 | 44 cells | 3.5s | Tanks, towers and outposts |
+
+These two weapons share a 60-second reload per player. Each wave checks current positions, deals full damage near the center and tapers to 35% at the edge. Friendly forces, aircraft and headquarters are safe from fire support. The existing air raid has a separate cooldown.
+
+Forged Wraiths and stealth bombers, flamethrower squads, artillery crawlers and siege batteries also deal splash damage on direct ground hits. Nearby enemies take up to 65% of the weapon's damage, adjusted for each target's class. Direct rocket hits on aircraft still down one aircraft.
+
 ## Battlefield controls
 
 Ground troops and hovering aircraft automatically look for a way around a blocked approach. They can back out of a pocket, pass an ally, then resume the original order. When a lane is completely sealed, units wait and try again. Fixed-wing aircraft keep their banking and separation behavior.

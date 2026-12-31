@@ -1,4 +1,5 @@
 import type {GameState} from "./sim";
+import {WEAPONS, RELOAD_TICKS, blastScale, contacts, groundClass, lastImpact, type Aim} from "../../shared/fireSupport";
 import type {Point,Intel,Order} from "../../shared/front";
 import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
@@ -74,7 +75,63 @@ export function strike(g:GameState,p:number,target:number){
   both(g,a,"Air raid inbound · "+a.bonus.label,4);
   return "";
 }
+export function fireSupport(g:GameState,p:number,seen:UnitState[],{x,y,weapon}:Aim) {
+  const cmd=g.front.commands[p],player=g.players[p];
+  if(weapon!=="cluster"&&weapon!=="siege")return "Unknown weapon.";
+  if((cmd.nextSalvo??0)>g.tick)return "Fire support is reloading.";
+  const w=WEAPONS[weapon];
+  if(player.resources<w.cost)return "Insufficient credits for fire support.";
+  const at={x,y};
+  const n=contacts(p,seen,g.outposts,at,w.radius);
+  if(!n.infantry&&!n.armor&&!n.building)return "Spot an enemy ground target inside the blast zone.";
+  player.resources-=w.cost;
+  cmd.nextSalvo=g.tick+RELOAD_TICKS;
+  (g.front.salvos??=[]).push({x,y,weapon,owner:p,start:g.tick});
+  const countdown=" · "+w.impacts[0]/10+"s";
+  report(g,p,at,w.name+" launched"+countdown,4);
+  report(g,1-p,at,"Incoming "+w.name.toLowerCase()+countdown,5);
+  return "";
+}
+
+// Resolve each wave against current positions and ownership. No target
+// tracking, splash on friendlies, air damage or remote HQ kills.
+function resolveSalvos(g:GameState){
+  const f=g.front;
+  if(!f.salvos?.length)return;
+  for(const s of f.salvos){
+    const w=WEAPONS[s.weapon];
+    if(!w.impacts.some(delay=>s.start+delay===g.tick))continue;
+    for(const u of g.units){
+      if(u.owner===s.owner||u.hp<=0)continue;
+      const kind=groundClass(u);
+      if(kind!=="air")u.hp-=w[kind]*blastScale(s,u,w.radius);
+    }
+    for(const a of g.outposts)if(a.owner===1-s.owner&&a.hp>0)
+      a.hp-=w.building*blastScale(s,a,w.radius);
+  }
+  // Keep the event through the smoke tail so a late snapshot or replay
+  // still draws the blast without issuing damage again.
+  f.salvos=f.salvos.filter(s=>g.tick<=lastImpact(s)+35);
+}
+
+function botSalvo(g:GameState,p:number,seen:UnitState[],hostiles:UnitState[]){
+  let best:Aim|undefined,score=0;
+  for(const u of hostiles){
+    if(UNIT_STATS[u.unit].flying)continue;
+    const x=Math.round(u.x),y=Math.round(u.y);
+    for(const weapon of ["cluster","siege"] as const){
+      const w=WEAPONS[weapon];
+      if(g.players[p].resources<w.cost+140)continue;
+      const n=contacts(p,seen,g.outposts,{x,y},w.radius);
+      const value=weapon==="cluster"?n.infantry:2*n.armor+3*n.building;
+      if(value>=6&&value>score){score=value;best={x,y,weapon};}
+    }
+  }
+  if(best)fireSupport(g,p,seen,best);
+}
+
 function ordnance(g:GameState){
+  resolveSalvos(g);
   const f=g.front;
   for(const flight of f.flights){
     const at=flyingAt(flight,g.tick);
@@ -118,6 +175,8 @@ export function review(g:GameState,p:number,visible:()=>UnitState[],bot:boolean)
   cmd.nextReview=tick+40;
   const seen=visible(), hostiles=seen.filter(u=>u.owner!==p);
   const us=seen.filter(u=>u.owner===p&&!UNIT_STATS[u.unit].building&&!UNIT_STATS[u.unit].flying);
+  if(bot&&tick>=900&&(cmd.nextSalvo??0)<=tick&&g.players[p].resources>=WEAPONS.cluster.cost+140)
+    botSalvo(g,p,seen,hostiles);
   if(bot&&tick>=450&&cmd.nextStrike<=tick&&g.players[p].resources>=BOMB_COST+140){
     const candidates=g.outposts.map((a,i)=>({i,value:a.owner===1-p&&a.linked?
       1+hostiles.filter(u=>dist(u,a)<50).length+(a.facility==="Artillery"?2:0):0})).sort((a,b)=>b.value-a.value);

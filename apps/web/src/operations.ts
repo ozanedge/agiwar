@@ -1,5 +1,6 @@
 import {flightHeight} from "./weapons";
 import {raidCamera} from "./airraid";
+import {WEAPONS,RELOAD_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
 import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
@@ -31,6 +32,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p id="op-units"></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
+    <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
@@ -126,6 +128,14 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     for(const u of s.units){
       c.fillStyle=u.isolated&&u.owner===s.you?gold:color(u.owner,s.you);
       c.fillRect(u.x-3,u.y-3,large?6:9,large?6:9);
+    }
+    for(const salvo of s.front.salvos??[]){
+      if(s.tick>lastImpact(salvo))continue;
+      c.save();
+      c.fillStyle=c.strokeStyle=salvo.owner===s.you?gold:red;
+      c.lineWidth=large?2:5;
+      c.beginPath();c.arc(salvo.x,salvo.y,WEAPONS[salvo.weapon].radius,0,Math.PI*2);
+      c.globalAlpha=.22;c.fill();c.globalAlpha=.95;c.stroke();c.restore();
     }
     const {x,y,zoom}=camera();
     c.lineWidth=large?1:3;c.strokeStyle="#fff9";
@@ -248,6 +258,13 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const op=preview??cmd.order;
     $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
     $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):s.rally?"Rally in effect":op?.title??cmd.reports[0]?.text??"Open the map for orders";
+    const incoming=f.salvos?.find(a=>a.owner!==p&&lastImpact(a)>s.tick);
+    $("dispatch").classList.toggle("incoming",!!incoming);
+    if(incoming){
+      const w=WEAPONS[incoming.weapon],next=w.impacts.find(d=>incoming.start+d>s.tick)!;
+      $("dispatch").querySelector("b")!.textContent="INCOMING · "+w.name.toUpperCase();
+      $("dispatch").querySelector("span")!.textContent="Impact in "+((incoming.start+next-s.tick)/10).toFixed(1)+"s · Check the red zone";
+    }
     $("dispatch").title=cmd.reports[0]?.text??"Open Operations";
     drawMap(s,mini,false);
     if(!dialog.open)return;
@@ -368,6 +385,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     el.appendChild(shots);
     $("reel-next").hidden=!highlights.length;
   }
+  let aim:Aim|undefined;
   function frame(ms:number,tactical:boolean){
     const dt=Math.max(0,Math.min(80,ms-lastFrame));lastFrame=ms;
     if(playing&&!paused)seek(position+dt*speed/100);
@@ -390,10 +408,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       }
     }
     const c=camera();
-    fx(ms,state,c.x,c.y,c.zoom,marks,tactical,subtick);
+    fx(ms,state,c.x,c.y,c.zoom,marks,tactical,subtick,aim);
   }
   return {
     frame,receive,results,choose,order,
+    aim:(at?:Aim)=>{aim=at;},
     manual:()=>director(false),
     raidPending:()=>!!pendingRaid,
     notice:(text:string)=>{pendingRaid=null;if(dialog.open)$("op-result").textContent=text;}

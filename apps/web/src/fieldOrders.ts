@@ -1,4 +1,5 @@
 import {forgePlan} from "../../../shared/armory";
+import {contacts,WEAPONS} from "../../../shared/fireSupport";
 import {unitCost} from "../../../shared/doctrine";
 import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, controlsBridge, dist, flank, type Point} from "../../../shared/front";
 import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, roleName} from "../../../shared/units";
@@ -13,7 +14,7 @@ export type Target =
   | {kind:"base"; owner:number; point:Point}
   | {kind:"unit"; id:number; point:Point};
 
-export type FieldAction = Extract<ClientMsg,{type:"front"|"setRally"|"build"}>
+export type FieldAction = Extract<ClientMsg,{type:"front"|"setRally"|"build"|"fireSupport"}>
   | {type:"inspect"; id:number|null}
   | {type:"operations"; index:number}
   | {type:"center"; point:Point; lift:number};
@@ -76,8 +77,8 @@ export function targetAt(s:StateMsg,world:Point,zoom:number,tactical:boolean,ren
   return point?{kind:"ground",point}:null;
 }
 
-export type Icon="flag"|"tower"|"shield"|"attack"|"plane"|"blast"|"map"|"inspect"|"resume"|"center";
-export type Choice={label:string; icon:Icon; action:FieldAction; detail?:string; blocked?:string};
+export type Icon="flag"|"tower"|"shield"|"attack"|"plane"|"blast"|"map"|"inspect"|"resume"|"center"|"cluster"|"siege";
+export type Choice={label:string; icon:Icon; action:FieldAction; detail?:string; blocked?:string; hint?:string};
 
 export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPending:boolean){
   const rows:Choice[]=[],p=s.you,cmd=s.front.command;
@@ -146,6 +147,15 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
         blocked:!base||dist(base,point)>DEFAULT_BUILD_RADIUS?"Outside HQ range":!buildable?"Unsuitable terrain":s.front.strength>=CAP?"Unit limit reached":funds(cost)});
       break;
     }
+  }
+  const x=Math.round(point.x),y=Math.round(point.y);
+  if(!lift&&inMap(s,{x,y}))for(const weapon of ["cluster","siege"] as const){
+    const w=WEAPONS[weapon],n=contacts(p,s.units,s.outposts,{x,y},w.radius);
+    const count=n.infantry+n.armor+n.building;
+    const wait=(cmd.nextSalvo??0)-s.tick;
+    rows.push({label:w.name,icon:weapon,detail:w.cost+" cr",action:{type:"fireSupport",weapon,x,y},
+      hint:w.specialty+" · "+(weapon==="cluster"?n.infantry:n.armor+n.building)+" in zone",
+      blocked:wait>0?"Reloading · "+Math.ceil(wait/10)+"s":!count?"No ground targets in sight":funds(w.cost)});
   }
   if(s.rally)rows.push({label:"Cancel rally",icon:"resume",action:front("cancelRally")});
   else if(cmd.order?.manual)rows.push({label:"Resume auto orders",icon:"resume",action:front("auto")});

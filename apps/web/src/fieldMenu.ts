@@ -1,8 +1,11 @@
 import type {Point} from "../../../shared/front";
+import type {Aim} from "../../../shared/fireSupport";
 import {type Choice,type Icon,type Target} from "./fieldOrders";
 import "./fieldMenu.css";
 
 const paths:Record<Icon,string>={
+  cluster:"M3 11 6 4l3 7-3-1zM15 11l3-7 3 7-3-1zM8.5 19l3.5-9 3.5 9-3.5-1zM6 13v3m12-3v3m-6 4v2",
+  siege:"M7 12 16 3l5-1-1 5-9 9zM8 11H4l-2 3 5 1 2 2 1 5 3-2v-6M3 21l3-3M14 5l5 5",
   flag:"M5 21V4m0 1q4-3 8 0t7 0v10q-4 3-7 0t-8 0",
   tower:"M4 20h16M7 20l2-9h6l2 9M6 11V6h12v5zM12 6V2m0 15v3",
   shield:"M12 3l8 3v5q0 6-8 10-8-4-8-10V6zM8 11l3 3 5-5",
@@ -20,6 +23,7 @@ type Options={
   describe:(target:Target)=>{title:string;status:string;tone:string;rows:Choice[]}|null;
   run:(choice:Choice)=>void;
   stopPan:()=>void;
+  aim:(target?:Aim)=>void;
 };
 
 export function menuPosition(p:Point,w:number,h:number,mw:number,mh:number){
@@ -45,10 +49,16 @@ export function fieldMenu(stage:HTMLElement,canvas:HTMLCanvasElement,options:Opt
   let opened:{target:Target;local:Point}|null=null;
   let hold:number|undefined,origin:Point|undefined,suppressTap=false;
   const buttons:HTMLButtonElement[]=[];
-  let lastLayout="";
+  let lastLayout="",preview=-1;
+  function aimAt(i:number,rows=opened ? options.describe(opened.target)?.rows : undefined){
+    preview=i;
+    const action=rows?.[i]?.action;
+    options.aim(action?.type==="fireSupport"?action:undefined);
+  }
+  menu.onpointerleave=()=>aimAt(-1);
   function close(focus=false){
     if(!opened)return;
-    opened=null;menu.hidden=mark.hidden=true;lastLayout="";
+    opened=null;menu.hidden=mark.hidden=true;lastLayout="";aimAt(-1);
     if(focus)canvas.focus?.({preventScroll:true});
   }
   function activate(i:number){
@@ -66,7 +76,8 @@ export function fieldMenu(stage:HTMLElement,canvas:HTMLCanvasElement,options:Opt
     // Movement changes a command's coordinates but not its button. Keep
     // focus stable and avoid forcing layout for every simulation snapshot.
     const layout=JSON.stringify([model.title,model.status,model.tone,
-      model.rows.map(r=>[r.label,r.detail,r.blocked])]);
+      model.rows.map(r=>[r.label,r.detail,r.blocked,r.hint])]);
+    if(preview>=0)aimAt(preview,model.rows);
     if(layout===lastLayout)return;
     lastLayout=layout;
     title.textContent=model.title;
@@ -80,6 +91,7 @@ export function fieldMenu(stage:HTMLElement,canvas:HTMLCanvasElement,options:Opt
         b=document.createElement("button");
         b.type="button";b.tabIndex=-1;b.setAttribute("role","menuitem");
         b.onclick=()=>activate(i);
+        b.onpointerenter=b.onfocus=()=>aimAt(i);
         b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><span></span><small></small>';
         buttons.push(b);menu.append(b);
       }
@@ -89,9 +101,9 @@ export function fieldMenu(stage:HTMLElement,canvas:HTMLCanvasElement,options:Opt
       b.querySelector("span")!.textContent=row.label;
       b.querySelector("small")!.textContent=row.detail??"";
       let note=b.querySelector("em");
-      if(row.blocked){
+      if(row.blocked||row.hint){
         if(!note){note=document.createElement("em");b.append(note);}
-        note.textContent=row.blocked;
+        note.textContent=row.blocked??row.hint!;
       }else note?.remove();
       b.disabled=!!row.blocked;
     });

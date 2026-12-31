@@ -27,11 +27,11 @@ export type Order = {
   queue:string[]; fallback:number; armor:boolean; hold:boolean; manual:boolean; reaction:string; lossBase:number;
 };
 export type Command = {
-  leader:Leader; order:Order|null; reports:Report[]; nextStrike:number;
+  leader:Leader; order:Order|null; reports:Report[]; nextStrike:number; nextSalvo?:number;
   lost:number; kills:number; nextReview:number; lastReport:number;
 };
 export type Front = {
-  bridges:number[]; flights:Flight[];
+  bridges:number[]; flights:Flight[]; salvos?:import("./fireSupport").Salvo[];
   commands:Command[]; weather:Weather;
 };
 export type Intel = Omit<Front,"commands"> & {command:Command; strength:number; isolated:number};

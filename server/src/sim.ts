@@ -8,7 +8,8 @@ import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
 import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, armyFor, unitCost, unitHpFactor, unitSpeedFactor, type ArmyMods } from "../../shared/doctrine.js";
-import { forgePlan, type ForgePlan } from "../../shared/armory.js";
+import { FORGE_SPLASH, forgePlan, type ForgePlan } from "../../shared/armory.js";
+import { blastScale } from "../../shared/fireSupport.js";
 import { ARTIFACTS, ULTIMATES, ultimateKey } from "../../shared/ultimates.js";
 
 // ---- ARTIFACT DROPS + ULTIMATES ----
@@ -1176,6 +1177,7 @@ function attack(g: GameState, u: UnitState, target: Target) {
   const hit = hash01(u.id + 91, g.tick) < hitChance; // decorrelated from movement/engage rolls
   if (target.unit) underAttack.set(target.unit.id, g.tick); // beacon: this ally is in a fight (hit or not)
   const airTarget = category === "air" ? target.unit?.unit : undefined;
+  const splash = hit && !airTarget && u.forgeId ? FORGE_SPLASH[u.unit] : undefined;
   if (hit && airTarget && firesRockets(u.unit)) {
     // Direct rocket hits bypass HP, armor and damage modifiers, even on elite aircraft.
     target.ref.hp = 0;
@@ -1187,9 +1189,24 @@ function attack(g: GameState, u: UnitState, target: Target) {
     const dr = target.owner >= 0 ? playerBonus(g, target.owner).armor : 0; // defender's Armor upgrade → damage-reduction fraction
     // Keep fractional damage. A one-point floor would let rapid-fire
     // guns bypass the armor weakness and the defender's upgrades.
-    target.ref.hp -= dmg * mult * matchup * (1 - dr);
+    const power = dmg * mult * (1 - dr);
+    target.ref.hp -= power * matchup;
+    if (splash) {
+      // The only other side has the same armor upgrade as the direct target.
+      // Re-evaluate the weapon's specialty for each neighbor, never count the
+      // primary twice and don't spread rocket one-shots to nearby aircraft.
+      for (const v of g.units) {
+        if (v.owner===u.owner || v===target.ref || v.hp<=0 || UNIT_STATS[v.unit].flying) continue;
+        const scale=blastScale(target,v,splash);
+        if (!scale) continue;
+        v.hp-=power*.65*scale*effectiveness(u.unit,targetClass(v.unit));
+        underAttack.set(v.id,g.tick);
+      }
+      for (const a of g.outposts) if (a.owner===1-u.owner && a!==target.ref && a.hp>0)
+        a.hp-=power*.65*blastScale(target,a,splash)*effectiveness(u.unit,"armor");
+    }
   }
-  if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, airTarget, tid: target.unit?.id }); // cosmetic, capped
+  if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, airTarget, splash, tid: target.unit?.id }); // cosmetic, capped
 }
 
 export function startResearch(player: PlayerState, kind: OutpostBonusKind, tick: number) {
@@ -1285,7 +1302,7 @@ export function step(g: GameState, researched?: (owner: number, kind: OutpostBon
   }
   g.players.forEach((p, i) => (p.morale = computeMorale(g, i)));
   // ARTIFACTS: regen elites, drip artifact drops near each base, harvest the ones in reach.
-  for (const u of g.units) if (u.regen) u.hp = Math.min(u.maxHp, u.hp + u.regen); // titan self-heal
+  for (const u of g.units) if (u.regen && u.hp>0) u.hp = Math.min(u.maxHp, u.hp + u.regen); // titan self-heal
   for (let pi = 0; pi < g.players.length; pi++) {
     const p = g.players[pi];
     if (g.tick >= p.nextDropTick && g.drops.filter((d) => d.owner === pi).length < DROP_CAP) { spawnDrop(g, pi); p.nextDropTick = g.tick + DROP_EVERY; }

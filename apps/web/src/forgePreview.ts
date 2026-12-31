@@ -1,4 +1,4 @@
-import { waveName, type ForgePlan } from "../../../shared/armory";
+import { FORGE_SPLASH, waveName, type ForgePlan } from "../../../shared/armory";
 import { armyFor, modsFor, unitHpFactor } from "../../../shared/doctrine";
 import "./forgePreview.css";
 import { UNIT_STATS, UNIT_HP_MULT, roleName } from "../../../shared/units";
@@ -85,6 +85,7 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
     view.className = "forge-viewer";
     view.setAttribute("aria-labelledby","forge-title");
     const traits = [];
+    if (FORGE_SPLASH[unit]) traits.push("Ground splash · "+FORGE_SPLASH[unit]+" cell radius");
     const pct = (factor:number) => (factor>1 ? "+" : "")+Math.round((factor-1)*100)+"%";
     if (recipe.hpMult!==1) traits.push(pct(recipe.hpMult)+" HP");
     if (recipe.dmgMult!==1) traits.push(pct(recipe.dmgMult)+" damage");

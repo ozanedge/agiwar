@@ -8,12 +8,12 @@ const pending:ClientMsg[]=[];
 let seat="", engine:ReturnType<typeof session>|undefined, ended=false, solo=false, watermark=0, advancing=false;
 let clock=0, last=0, savedTick=-50;
 let savedResearchEnd:number|undefined;
-function saveProgress() {
+function saveProgress(force=false) {
   if (!solo || !engine?.room.started || engine.room.over) return;
   const g=engine.room.game;
   const deadline=g.players[0].research?.endsAt;
   // Also checkpoint a newly funded or completed project between regular autosaves.
-  if (g.tick-savedTick<50 && savedResearchEnd===deadline) return;
+  if (!force && g.tick-savedTick<50 && savedResearchEnd===deadline) return;
   savedTick=g.tick;
   savedResearchEnd=deadline;
   postMessage({type:"checkpoint", value:JSON.stringify(checkpoint(engine.room))});
@@ -108,7 +108,8 @@ self.onmessage=({data}:MessageEvent)=>{
   } else if(engine && !ended) {
     if(solo) {
       void engine.local(data);
-      if(data.type==="queueInvest"||data.type==="invest")saveProgress();
+      if(data.type==="fireSupport")saveProgress(true);
+      else if(data.type==="queueInvest"||data.type==="invest")saveProgress();
     }
     else if(data.type==="surrender") pending.splice(0,pending.length,data);
     else if(JSON.stringify(data).length<12000 && pending.length<50) pending.push(data);
