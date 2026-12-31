@@ -143,6 +143,7 @@ export const UNIT_STATS: Record<UnitType, UnitTypeStats> = {
 
 export const UNIT_TYPES = Object.keys(UNIT_STATS) as UnitType[];
 
+export const RESEARCH_SECONDS = 60;
 // Permanent, repeatable investments — each level adds to that player's army-wide bonus.
 // (kind matches the outpost bonus pool, so they stack.) Cost escalates per level.
 export const INVESTMENTS: { kind: OutpostBonusKind; label: string; amount: number; base: number; effect: string }[] = [

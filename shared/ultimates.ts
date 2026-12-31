@@ -32,11 +32,18 @@ export type UltEffect =
   | { kind: "spawn"; unit: UnitType; count: number; hpMult: number; dmgMult: number; slowMult: number; scale: number; regen?: number }
   | { kind: "heal"; amount: number; aoeDamage: number; radius: number };
 
+// Both the body and its parent scale with this value. Account for each chassis's
+// baked dimensions to keep heavy armor roughly twice as wide as a regular tank.
+const armorScale = { mammoth: 1.25, nod_mammoth: 1.25, siege: 1.23, nod_siege: 1.45 };
+export function tankScale(unit: UnitType) {
+  return Object.hasOwn(armorScale,unit) ? armorScale[unit as keyof typeof armorScale] : undefined;
+}
+
 // Match the preview, active ultimate label and actual battlefield deployment.
 export function resolveSpawn(effect: Extract<UltEffect, {kind:"spawn"}>, faction: Faction) {
   const unit = ultUnitFor(effect.unit, faction);
   const heavy = unit === "nod_dronewing"; // One Heavy Gunship replaces the drone swarm.
-  return { unit, count: heavy ? 1 : effect.count, scale: heavy ? 1.9 : effect.scale };
+  return { unit, count: heavy ? 1 : effect.count, scale: heavy ? 1.9 : tankScale(unit) ?? effect.scale };
 }
 
 export interface Ultimate {
@@ -78,7 +85,7 @@ export const ULTIMATES: Record<string, Ultimate> = {
   // ---- ARMOR (1) pairs — durable, slow ----
   "1-1": { id: "1-1", pair: [1, 1], name: "Mammoth Tank", fx: "spawn", intervalSec: IV,
     blurb: "A heavily armored screen with a slow cannon for vehicles and buildings.",
-    effect: sp("mammoth", 1, 2.0) },
+    effect: sp("mammoth", 1, armorScale.mammoth) },
   "1-2": { id: "1-2", pair: [1, 2], name: "War Mech", fx: "spawn", intervalSec: IV,
     blurb: "A walking anti-infantry gun with sustained close support fire.",
     effect: sp("warmech", 1, 1.6) },
@@ -87,7 +94,7 @@ export const ULTIMATES: Record<string, Ultimate> = {
     effect: sp("titan", 1, 1.85, 0.35) },
   "1-4": { id: "1-4", pair: [1, 4], name: "Siege Crawler", fx: "spawn", intervalSec: IV,
     blurb: "Long-range anti-armor artillery with a vulnerable chassis. Keep it behind your tanks.",
-    effect: sp("siege", 1, 2.1) },
+    effect: sp("siege", 1, armorScale.siege) },
   // ---- ENERGY (2) pairs — high firepower, fragile ----
   "2-2": { id: "2-2", pair: [2, 2], name: "Tesla Coil", fx: "spawn", intervalSec: IV,
     blurb: "Rapid arcs tear through infantry. Keep the coil clear of enemy armor.",

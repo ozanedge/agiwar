@@ -1,0 +1,47 @@
+#app #topbar #leave-battle {
+  display:flex;align-items:center;gap:6px;padding:6px 9px;border-color:#ad786954;
+  color:#f6c1ae;background:#231f2188
+}
+#app #topbar #leave-battle:hover {border-color:#ed9d88;background:#40252a}
+#app #topbar #leave-battle[hidden],body.in-replay #app #topbar #leave-battle {display:none}
+#app #endscreen .endbtns {flex-wrap:wrap;justify-content:center;max-width:95vw}
+#app #endscreen.show {pointer-events:auto;overflow:auto}
+#leave-dialog {
+  box-sizing:border-box;width:min(440px,94vw);max-height:94dvh;overflow:auto;
+  padding:clamp(18px,4vw,26px);margin:auto;background:linear-gradient(140deg,#10272e,#07141a);
+  border:1px solid #507278;border-radius:16px;box-shadow:0 18px 68px #0009;
+  color:#effffb;font:16px/1.45 system-ui,sans-serif
+}
+#leave-dialog::backdrop {background:#010910ad;backdrop-filter:blur(4px)}
+#leave-dialog h2 {font-size:25px;letter-spacing:-.02em;margin:0 0 8px}
+#leave-dialog p {margin:0 0 18px;color:#bed0d5}
+#leave-dialog button {display:block;width:100%;font:inherit;padding:12px 15px;border-radius:9px}
+#leave-dialog button:focus-visible {outline:2px solid #c7fff9;outline-offset:3px}
+#leave-dialog .leave-options {display:grid;gap:10px}
+#leave-dialog .leave-options button {text-align:left;background:#23303966;border-color:#76939861;color:#fff}
+#leave-dialog .leave-options button:hover {border-color:#e99e8a;background:#44272b;box-shadow:none}
+#leave-dialog .leave-options strong {color:#ffc3ab}
+#leave-dialog .leave-options span {display:block;color:#c4d9db;font-size:14px}
+#leave-dialog #leave-back {margin-top:18px;background:#67efd3;color:#001d20;font-weight:700}
+#leave-dialog #leave-status {text-align:center;margin:15px 0 0;color:#8ee7d5}
+@media(max-width:1200px) {
+  #leave-battle span {display:none}
+  #app #topbar #leave-battle {padding:6px}
+}
+#matchmaking .mmpanel {max-height:95dvh;overflow:auto}
+@media(min-width:721px) and (max-width:800px) {
+  #app #topbar #title {display:none}
+}
+@media(max-width:500px) {
+  #app #topbar #title {display:none}
+  #app #topbar #leave-battle {padding:5px}
+}
+@media(max-width:380px){
+  #app #topbar .mbar {display:none}
+  #app #topbar #credits {margin-right:auto}
+}
+@media(max-height:460px){
+  #leave-dialog .leave-options {grid-template-columns:1fr 1fr}
+  #leave-dialog .leave-options button {height:100%}
+  #app #endscreen.show {justify-content:safe center}
+}

@@ -17,7 +17,8 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Container, Graphics, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTION_META } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTION_META } from "../../../shared/units.js";
+import { leaveBattle } from "./leaveBattle";
 import { showArmyPicker } from "./armyPicker";
 import { armyFor, modsFor, unitCost, unitSpeedFactor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
@@ -305,7 +306,10 @@ app.canvas.addEventListener("dblclick", (e) => {
 
 // ---- networking ----
 let engine: Worker;
+function goHome() { writeSave(null); location.replace("/"); }
+const leave = leaveBattle(solo, () => sendCmd({type:"surrender"}), goHome);
 function disconnected(reason:string) {
+  if(leave.finished || leave.finish())return;
   menu.close();
   forgeView?.destroy(); forgeView = null;
   closeArmyPicker?.(); closeArmyPicker = undefined;
@@ -330,6 +334,7 @@ function connect() {
   if(!solo) showMatchmaking();
   engine.onerror=()=>disconnected("The game could not start. Please reload.");
   engine.onmessage = (ev) => {
+    if(leave.finished)return;
     if(ev.data.type==="checkpoint") return writeSave(ev.data.value);
     if(ev.data.type==="expired") return location.replace("/");
     if(ev.data.type==="lost") return disconnected(ev.data.reason);
@@ -338,7 +343,10 @@ function connect() {
     if (msg.type === "state") {
       if (closeArmyPicker && msg.tick > 0) { closeArmyPicker(); closeArmyPicker = undefined; }
       if (awaitingStart && msg.tick > 0) { awaitingStart = false; document.getElementById("standby")?.remove(); }
-      if (!latestState) centerOnBase(msg);
+      if (!latestState) {
+        centerOnBase(msg);
+        (document.getElementById("leave-battle") as HTMLButtonElement).disabled=false;
+      }
       latestState = msg;
       if (viewButton.disabled && !contextLost) viewButton.disabled=false;
       // Leave the HUD and live controls independent of the graphics device.
@@ -353,7 +361,12 @@ function connect() {
     else if (msg.type === "camps") { latestCamps = msg.camps; latestTurretBudget = msg.turretBudget; latestField = msg.fieldGeneral; latestAdvisor = msg.advisor; latestActiveOrder = msg.activeOrder ?? null; syncCommanders(); }
     else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
-    else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won, msg.draw); ops.results(); }
+    else if (msg.type === "gameover") {
+      if (solo) writeSave(null);
+      if (leave.finish()) return;
+      showEndscreen(msg.won, msg.draw, msg.surrendered);
+      ops.results();
+    }
     else if (msg.type === "doctrineOffer") { chooseArmy(); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
@@ -365,7 +378,7 @@ function connect() {
   engine.postMessage({type:"init",solo,seat,saved});
   window.addEventListener("pagehide",()=>{
     engine.terminate();
-    if(!solo) navigator.sendBeacon("/leave",JSON.stringify({seat}));
+    if(!solo && !leave.finished) navigator.sendBeacon("/leave",JSON.stringify({seat}));
   });
   window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 }
@@ -1142,8 +1155,10 @@ function showMatchmaking() {
     <h3>Waiting for your friend</h3>
     <div class="mmsub">Have them open the same invite link and choose Play a friend.</div>
     <button class="mmskip" id="copyLink">Copy invite link</button>
-    <button class="mmskip" id="mmskip">Play against a bot instead</button></div>`;
+    <button class="mmskip" id="mmskip">Play against a bot instead</button>
+    <button class="mmskip" id="quit-queue">Quit to menu</button></div>`;
   stage.appendChild(el);
+  document.getElementById("quit-queue")!.onclick=goHome;
   document.getElementById("mmskip")!.onclick=()=>restart(true);
   const copy=document.getElementById("copyLink")!;
   copy.onclick=async()=>{
@@ -1153,7 +1168,7 @@ function showMatchmaking() {
 }
 function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
-function showEndscreen(won: boolean, draw: boolean) {
+function showEndscreen(won: boolean, draw: boolean, surrendered = false) {
   menu.close();
   forgeView?.destroy(); forgeView = null;
   closeArmyPicker?.(); closeArmyPicker = undefined;
@@ -1162,9 +1177,10 @@ function showEndscreen(won: boolean, draw: boolean) {
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
     `<div class="big">${draw ? "DRAW" : won ? "VICTORY" : "DEFEAT"}</div>` +
-    `<div class="end2">${draw ? "Both bases destroyed" : won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
-    `<div class="endbtns"><button id="end-solo">▸ New game</button><button id="end-online">⚔ Find online opponent</button></div>`;
+    `<div class="end2">${surrendered ? (won ? "Opponent surrendered" : "You surrendered") : draw ? "Both bases destroyed" : won ? "Enemy base destroyed" : "Your base has fallen"}</div>` +
+    `<div class="endbtns"><button id="end-solo">▸ New game</button><button id="end-online">⚔ Find online opponent</button><button id="end-quit">Quit to menu</button></div>`;
   el.className = "show " + (won ? "win" : "lose"); // re-set class so the entrance animation replays
+  document.getElementById("end-quit")!.onclick=goHome;
   (document.getElementById("end-solo") as HTMLButtonElement).onclick = () => restart(true);
   (document.getElementById("end-online") as HTMLButtonElement).onclick = () => restart(false);
 }
@@ -1184,7 +1200,7 @@ function chooseArmy() {
     waiting.id = "standby";
     waiting.textContent = army.name + " ready · Waiting for battle";
     stage.appendChild(waiting);
-  });
+  }, leave.open);
 }
 
 // ---- strategic fork banner (#1/#5): a commander asks; you answer (or it auto-resolves) ----
@@ -1231,7 +1247,7 @@ function showNotice(text: string, level: string) {
 // commander chatter surfaces as transient toasts instead. ----
 function addLog(text: string, _tick: number) { showNotice(text, "info"); }
 
-// ---- upgrades panel (player-driven: click to QUEUE; all other spending pauses to save up) ----
+// Research projects pause automatic spending only until funded.
 const investEl = document.getElementById("invest")!;
 // crisp themed line-art icons (inherit `currentColor`), drawn large for clarity instead of tiny glyphs
 const svgIcon = (inner: string, cls = "svgico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
@@ -1252,14 +1268,14 @@ const MONEY_SVG =
   `<ellipse cx="9.6" cy="8.7" rx="2.6" ry="0.9" fill="#eafffb" fill-opacity=".55"/>`;
 const UP_PIPS = 6;
 const UP_NOUN: Record<string, string> = { damage: "damage", hp: "max HP", armor: "dmg taken", range: "range & sight", speed: "move speed", income: "income" };
-let upgradesBuilt = false;
+let researchBuilt = false;
+const researchHint = document.getElementById("research-hint")!;
 function syncInvest(s: StateMsg) {
-  if (!upgradesBuilt) {
+  if (!researchBuilt) {
     for (const inv of INVESTMENTS) {
       const row = document.createElement("button");
       row.className = "up";
       row.id = `up-row-${inv.kind}`;
-      row.title = "Click to queue — all other spending pauses while we save up. Click again to cancel.";
       row.innerHTML =
         `<span class="ico">${upIconSVG(inv.kind)}</span>` +
         `<span class="nm"><span>${inv.label}</span><small id="up-eff-${inv.kind}">${inv.effect}</small></span>` +
@@ -1269,8 +1285,16 @@ function syncInvest(s: StateMsg) {
       row.onclick = () => sendCmd(latestState?.queuedInvest === inv.kind ? { type: "cancelInvest" } : { type: "queueInvest", kind: inv.kind });
       investEl.appendChild(row);
     }
-    upgradesBuilt = true;
+    researchBuilt = true;
   }
+  const project = s.research;
+  const duration = project ? project.endsAt-project.startedAt : 1;
+  const remaining = project ? Math.max(0,project.endsAt-s.tick) : 0;
+  const seconds = Math.ceil(remaining * RESEARCH_SECONDS / duration);
+  const hint = project ? "Research underway. Production active."
+    : s.queuedInvest ? "Saving credits. Select again to cancel."
+    : RESEARCH_SECONDS + "s per level. Select one to fund.";
+  if (researchHint.textContent !== hint) researchHint.textContent = hint;
   for (const inv of INVESTMENTS) {
     const lvl = s.invest[inv.kind] || 0;
     const cost = investCost(inv.base, lvl);
@@ -1283,12 +1307,19 @@ function syncInvest(s: StateMsg) {
     document.getElementById(`up-lv-${inv.kind}`)!.textContent = `Lv${lvl}`;
     const pips = document.getElementById(`up-m-${inv.kind}`)!.children;
     for (let i = 0; i < pips.length; i++) pips[i].classList.toggle("on", i < lvl);
-    const row = document.getElementById(`up-row-${inv.kind}`)!;
-    row.classList.toggle("queued", queued);
-    row.classList.toggle("paused", !!s.queuedInvest && !queued); // dimmed while saving for another
-    const q = document.getElementById(`up-q-${inv.kind}`)!;
-    if (queued) q.innerHTML = s.resources >= cost ? `buying…` : `⏳ ${s.resources}/${cost} <b>✕</b>`;
-    else q.textContent = `⛃${cost}`;
+    const row = document.getElementById("up-row-"+inv.kind) as HTMLButtonElement;
+    const active = project?.kind === inv.kind;
+    row.classList.toggle("queued", queued || active);
+    row.classList.toggle("researching", active);
+    row.disabled = !!project;
+    row.title = active ? "Researching " + inv.label + " Lv" + (lvl+1)
+      : project ? "One research project at a time"
+      : queued ? "Cancel saving and resume production"
+      : "Research " + inv.label + " Lv" + (lvl+1) + " · " + cost + " credits · " + RESEARCH_SECONDS + "s";
+    const q = document.getElementById("up-q-"+inv.kind)!;
+    q.textContent = active ? seconds+"s" : queued ? s.resources+"/"+cost+" ×" : "⛃"+cost;
+    if (active) row.style.setProperty("--research-progress", (1-remaining/duration)*100+"%");
+    else row.style.removeProperty("--research-progress");
   }
 }
 
@@ -2540,7 +2571,7 @@ function updateReadout() {
     stat("Fire rate", !st.dmg ? "—" : st.rearmSecs ? `${st.rearmSecs}s reload` : `every ${st.attackEvery}t`) +
     stat("Move", st.stationary ? "stationary" : `every ${move}t${st.flying ? " ✈" : ""}`, b.speed > 1 ? `+${pct(b.speed)}%` : "") +
     `</div>` +
-    `<div class="uc-ups"><div class="uc-ups-h">${mine ? "UPGRADES ON THIS UNIT" : "ENEMY — upgrades unknown"}</div>${mine ? upRows : ""}</div>` +
+    `<div class="uc-ups"><div class="uc-ups-h">${mine ? "RESEARCH ON THIS UNIT" : "ENEMY · RESEARCH UNKNOWN"}</div>${mine ? upRows : ""}</div>` +
     `<div class="uc-foot">${army ? army.name+" · " : ""}${ground} · cost ${unitCost(u.unit,armyId)} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
     `</div>`;
 }

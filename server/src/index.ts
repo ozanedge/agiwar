@@ -4,9 +4,9 @@ import {demolish,intel,issue,link,review,strike} from "./campaign.js";
 import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
-import { GameState, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
-import { ULTIMATES } from "../../shared/ultimates.js";
-import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
+import { GameState, startResearch, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
+import { ULTIMATES, tankScale } from "../../shared/ultimates.js";
+import { DEFAULT_BUILD_RADIUS, UNIT_STATS, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
 import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
@@ -49,6 +49,7 @@ const sendState = (ws: Receiver, g: GameState, player: number, includeShots = fa
     type: "state", tick: g.tick, gridW: GRID_W, gridH: GRID_H, seed: g.seed,
     resources: Math.floor(g.players[player].resources), incomePerSec: INCOME_PER_TICK * TICK_HZ * b.income,
     bonuses: b, invest: g.players[player].invest, queuedInvest: g.players[player].queuedInvest,
+    research: g.players[player].research,
     morale: g.players[player].morale, boosterCost: boosterCost(g, player),
     armyDoctrine: g.players[player].armyDoctrine,
     armies: g.players.map(p => p.armyDoctrine),
@@ -178,6 +179,10 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
         if (parked._landHp != null) parked._landHp *= ratio;
       }
     }
+    // Normalize already-deployed tanks from older saves as well as future waves.
+    for (const u of game.units) {
+      if (u.scale != null) u.scale = tankScale(u.unit) ?? u.scale;
+    }
     applyBridges(game);
     link(game);
     chosen.fill(true);
@@ -243,6 +248,15 @@ export function startMatch(room: Room) {
   }
 }
 
+function finishMatch(room: Room, loser: number, draw: boolean, surrendered = false) {
+  room.over = true;
+  for (const m of room.members) {
+    sendState(m.ws, room.game, m.player, true);
+    send(m.ws, { type: "gameover", won: !draw && m.player !== loser, draw,
+      ...(surrendered ? { surrendered: true } : {}) });
+  }
+}
+
 export function tickRoom(room: Room) {
   if (room.over || !room.started) return; // PAUSED until armies are picked — sim does not advance
   const g = room.game;
@@ -255,7 +269,12 @@ export function tickRoom(room: Room) {
     forgeUltimate(g,1,a,b);
   }
   for(let p=0;p<2;p++) review(g,p,()=>computeVisibleState(g,p).units,room.bot&&p===1);
-  step(g);
+  step(g, (owner, kind) => {
+    const m = room.members.find(m => m.player === owner);
+    const inv = INVESTMENTS.find(i => i.kind === kind);
+    if (m && inv) send(m.ws, {type:"notice", level:"info",
+      text: inv.label + " Lv" + g.players[owner].invest[kind] + " research complete."});
+  });
 
   // each human player's field general evaluates (event-gated); notices go only to that player
   for (const m of room.members) {
@@ -268,15 +287,7 @@ export function tickRoom(room: Room) {
 
   // win check
   const dead = g.bases.find((b) => b.hp <= 0);
-  if (dead) {
-    room.over = true;
-    const draw = g.bases.every(b => b.hp <= 0);
-    for (const m of room.members) {
-      sendState(m.ws, g, m.player, true);
-      send(m.ws, { type: "gameover", won: !draw && m.player !== dead.owner, draw });
-    }
-    return;
-  }
+  if (dead) return finishMatch(room, dead.owner, g.bases.every(b => b.hp <= 0));
 
   if (++room.netTick % NET_EVERY === 0) {
     for (const m of room.members) sendState(m.ws, g, m.player, true); // egress: NET_HZ, fogged per player (incl. shots)
@@ -292,6 +303,11 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   if (!member) return;
   const g = room.game;
   const player = member.player;
+  if (msg.type === "surrender") {
+    // Determine the conceding side from the authenticated seat, never the payload.
+    finishMatch(room, player, false, true);
+    return;
+  }
 
   const visible=()=>computeVisibleState(g,player).units;
   if(msg.type==="commander"){
@@ -377,30 +393,22 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     return;
   }
 
-  if (msg.type === "invest") {
-    const inv = INVESTMENTS.find((i) => i.kind === msg.kind);
-    if (!inv) return;
+  if (msg.type === "invest" || msg.type === "queueInvest") {
+    const inv = INVESTMENTS.find(i => i.kind === msg.kind);
     const p = g.players[player];
+    if (!room.started || !inv || p.research) return;
     const level = p.invest[inv.kind];
     const cost = investCost(inv.base, level);
-    if (p.resources < cost) {
-      send(ws, { type: "notice", level: "error", text: `Not enough resources for ${inv.label} Lv${level + 1} — need ${cost}.` });
-      return;
+    const name = inv.label + " Lv" + (level + 1);
+    if (startResearch(p, inv.kind, g.tick)) {
+      send(ws, { type:"notice", level:"info", text: "Researching " + name + " · " + RESEARCH_SECONDS + "s" });
+    } else if (msg.type === "queueInvest") {
+      p.queuedInvest = inv.kind;
+      send(ws, { type:"notice", level:"info", text: "Saving " + cost + " credits for " + name + ". Production paused." });
+    } else {
+      send(ws, { type:"notice", level:"error", text: name + " needs " + cost + " credits." });
     }
-    p.resources -= cost;
-    p.invest[inv.kind] = level + 1;
-    send(ws, { type: "notice", level: "info", text: `Invested in ${inv.label} → Lv${level + 1} (${inv.effect}).` });
-    return;
-  }
-
-  if (msg.type === "queueInvest") {
-    const inv = INVESTMENTS.find((i) => i.kind === msg.kind);
-    if (!inv) return;
-    const p = g.players[player];
-    p.queuedInvest = inv.kind;
-    const cost = investCost(inv.base, p.invest[inv.kind]);
     sendState(ws, g, player);
-    send(ws, { type: "notice", level: "info", text: `Queued ${inv.label} Lv${p.invest[inv.kind] + 1} (${cost}) — pausing other spending to save up.` });
     return;
   }
 
@@ -418,9 +426,10 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   }
 
   if (msg.type === "cancelInvest") {
+    if (!g.players[player].queuedInvest) return;
     g.players[player].queuedInvest = null;
     sendState(ws, g, player);
-    send(ws, { type: "notice", level: "info", text: "Upgrade queue cleared — spending resumed." });
+    send(ws, { type: "notice", level: "info", text: "Stopped saving for research. Production resumed." });
     return;
   }
 

@@ -3,9 +3,9 @@ import {beforeTick,afterTick,destination} from "./campaign.js";
 // Deterministic, server-authoritative fixed-tick simulation.
 // No Math.random / Date.now inside the tick: all "randomness" is a pure hash of
 // (unitId, tick) so a match is fully reproducible and replayable.
-import type { Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
+import type { Research, Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
-import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
+import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, armyFor, unitCost, unitHpFactor, unitSpeedFactor, type ArmyMods } from "../../shared/doctrine.js";
 import { ARTIFACTS, ULTIMATES, ultimateKey, resolveSpawn } from "../../shared/ultimates.js";
@@ -75,7 +75,8 @@ export interface PlayerState {
   nextAirSupport?: number;
   rally: { x: number; y: number; until: number } | null; // commitment point: forward units concentrate here until `until` tick
   fieldOrder: { kind: "defend" | "push"; target: DoctrineId | "all"; label: string; ovr: BehaviorSpec } | null; // the field general's ACTIVE tactic — overrides doctrine until the player cancels it
-  queuedInvest: OutpostBonusKind | null; // a player-queued upgrade — pauses all other spending to save for it
+  queuedInvest: OutpostBonusKind | null;
+  research?: Research;
   morale: number; // 0..1 team morale (degrades speed + accuracy when low); recomputed each tick
   recentLosses: number; // decaying tally of recent unit deaths (drags morale down)
   moraleBoost: number; // temporary morale lift from a purchased booster (decays over time)
@@ -1176,8 +1177,27 @@ function attack(g: GameState, u: UnitState, target: Target) {
   if (g.shots.length < 240) g.shots.push({ ax: u.x, ay: u.y, bx: target.x, by: target.y, hit, kind: u.unit, owner: u.owner, scale: u.scale, airTarget, tid: target.unit?.id }); // cosmetic, capped
 }
 
-export function step(g: GameState) {
+export function startResearch(player: PlayerState, kind: OutpostBonusKind, tick: number) {
+  const inv = INVESTMENTS.find(i => i.kind === kind);
+  if (!inv || player.research) return false;
+  const cost = investCost(inv.base, player.invest[kind]);
+  if (player.resources < cost) return false;
+  player.resources -= cost;
+  player.queuedInvest = null;
+  player.research = { kind, startedAt: tick, endsAt: tick + RESEARCH_SECONDS * TICK_HZ };
+  return true;
+}
+
+export function step(g: GameState, researched?: (owner: number, kind: OutpostBonusKind) => void) {
   g.tick++;
+  // Complete before this tick's income and production. A reload restores the same deadline.
+  g.players.forEach((p, owner) => {
+    if (!p.research || g.tick < p.research.endsAt) return;
+    const {kind} = p.research;
+    p.invest[kind]++;
+    delete p.research;
+    researched?.(owner, kind);
+  });
   if(beforeTick(g))applyBridges(g);
   for(const p of g.players)if(p.rally&&p.rally.until<=g.tick)p.rally=null;
   // mirror each player's ACTIVE field tactic onto its units (for the client's override ring/label).
@@ -1204,16 +1224,8 @@ export function step(g: GameState) {
         player.nextAirSupport = g.tick + support.seconds * TICK_HZ;
       }
     }
-    // QUEUED UPGRADE: pause ALL other spending and bank income until we can afford it, then buy.
-    const qk = player.queuedInvest;
-    if (qk) {
-      const inv = INVESTMENTS.find((i) => i.kind === qk);
-      if (inv) {
-        const cost = investCost(inv.base, player.invest[qk]);
-        if (player.resources >= cost) { player.resources -= cost; player.invest[qk] += 1; player.queuedInvest = null; }
-      } else player.queuedInvest = null;
-      continue; // no unit training / turret building while saving for the upgrade
-    }
+    // Hold production only while saving. Funded research proceeds alongside production.
+    if (player.queuedInvest && !startResearch(player, player.queuedInvest, g.tick)) continue;
     const trainable = trainableFor(player.faction);
     player.camps.forEach((camp, ci) => {
       const pct = camp.production.budgetPct;

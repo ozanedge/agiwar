@@ -7,6 +7,17 @@ const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 const pending:ClientMsg[]=[];
 let seat="", engine:ReturnType<typeof session>|undefined, ended=false, solo=false, watermark=0, advancing=false;
 let clock=0, last=0, savedTick=-50;
+let savedResearchEnd:number|undefined;
+function saveProgress() {
+  if (!solo || !engine?.room.started || engine.room.over) return;
+  const g=engine.room.game;
+  const deadline=g.players[0].research?.endsAt;
+  // Also checkpoint a newly funded or completed project between regular autosaves.
+  if (g.tick-savedTick<50 && savedResearchEnd===deadline) return;
+  savedTick=g.tick;
+  savedResearchEnd=deadline;
+  postMessage({type:"checkpoint", value:JSON.stringify(checkpoint(engine.room))});
+}
 async function request(path:string, data:object) {
   const res=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},
     body: JSON.stringify({seat,...data}),signal:AbortSignal.timeout(8000)});
@@ -31,15 +42,12 @@ function run() {
       last=now;
       await engine.advance(clock);
       if(engine.room.over) ended=true;
-      else if(solo && engine.room.started && engine.room.game.tick-savedTick>=50) {
-        savedTick=engine.room.game.tick;
-        postMessage({type:"checkpoint", value:JSON.stringify(checkpoint(engine.room))});
-      }
+      else saveProgress();
     } finally { advancing=false; }
   },50);
 }
 async function online() {
-  let after=0, pulse=0, errors=0;
+  let after=0, pulse=0, errors=0, surrenderReceived=false;
   let batch:ClientMsg[]=[], nonce="";
   while(!ended) {
     const begin=performance.now();
@@ -58,8 +66,13 @@ async function online() {
       const result=await request("/sync",{after,batch,nonce,heartbeat});
       if (heartbeat) pulse=begin+4500;
       batch=[];
-      if (result.away>45000) {fail("Your friend disconnected."); return;}
-      for (const order of result.orders) after=order.id;
+      // Let a logged surrender reach its simulation tick even if the sender
+      // has already returned to the menu or the recipient's tab was asleep.
+      for (const order of result.orders) {
+        after=order.id;
+        if (JSON.parse(order.payload).some((c:ClientMsg)=>c.type==="surrender")) surrenderReceived=true;
+      }
+      if (!surrenderReceived && result.away>45000) {fail("Your friend disconnected."); return;}
       engine.add(result.orders);
       watermark=Math.max(watermark,result.elapsed);
       // Keep a small buffer so packets arriving together render at regular intervals.
@@ -93,7 +106,11 @@ self.onmessage=({data}:MessageEvent)=>{
       run();
     } else void online();
   } else if(engine && !ended) {
-    if(solo) void engine.local(data);
+    if(solo) {
+      void engine.local(data);
+      if(data.type==="queueInvest"||data.type==="invest")saveProgress();
+    }
+    else if(data.type==="surrender") pending.splice(0,pending.length,data);
     else if(JSON.stringify(data).length<12000 && pending.length<50) pending.push(data);
   }
 };

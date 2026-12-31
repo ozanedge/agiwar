@@ -140,6 +140,12 @@ export interface UltimateFx {
   owner: number;
 }
 
+export interface Research {
+  kind: OutpostBonusKind;
+  startedAt: number;
+  endsAt: number;
+}
+
 /** Lightweight world state, broadcast at the (lower) network rate. Deliberately
  *  excludes camps — those are static between edits, so shipping their prompt strings
  *  every tick was pure egress waste. */
@@ -158,7 +164,8 @@ export interface StateMsg {
   outposts: Outpost[]; // public supply network
   bonuses: { income: number; range: number; hp: number; damage: number; armor: number; speed: number }; // recipient's total bonuses (outposts + investments)
   invest: Record<OutpostBonusKind, number>; // recipient's purchased investment levels
-  queuedInvest: OutpostBonusKind | null; // an upgrade the player has queued — all other spending pauses to save for it
+  queuedInvest: OutpostBonusKind | null; // saving for an unfunded project
+  research?: Research; // funded project, measured in simulation ticks
   morale: number; // 0..1 team morale — low morale degrades unit speed + accuracy
   boosterCost: number; // current cost to buy a morale booster (scales with army size)
   armyDoctrine: string; // chosen army ID (legacy snapshot key)
@@ -212,6 +219,7 @@ export interface GameOver {
   type: "gameover";
   won: boolean;
   draw: boolean;
+  surrendered?: boolean;
 }
 
 /** Sent once on connect: prompt the player to choose one army.
@@ -246,6 +254,7 @@ export interface FieldGeneralDecision {
 
 /** client -> server commands. Deliberately sparse — this is a low-APM game. */
 export type ClientMsg =
+  | { type: "surrender" }
   | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"|"defendHQ"|"attackHQ"|"cancelRally"; index:number}
   | {type:"commander"; name:import("./front").Leader}
   | { type: "command"; text: string } // ONE order broadcast to the whole staff; each commander applies the part relevant to its role
@@ -257,9 +266,9 @@ export type ClientMsg =
   | { type: "setMix"; camp: DoctrineId; unit: UnitType; weight: number } // set a unit type's weight within a camp
   | { type: "build"; unit: UnitType; x: number; y: number } // place a building at a map tile
   | { type: "captureOutpost"; id: number } // invest to claim a neutral outpost
-  | { type: "invest"; kind: OutpostBonusKind } // buy the next level of a permanent army upgrade (immediate)
-  | { type: "queueInvest"; kind: OutpostBonusKind } // queue an upgrade — pause other spending and save up for it
-  | { type: "cancelInvest" } // clear the queued upgrade and resume normal spending
+  | { type: "invest"; kind: OutpostBonusKind } // start research if funded
+  | { type: "queueInvest"; kind: OutpostBonusKind } // save for research and start when funded
+  | { type: "cancelInvest" } // stop saving for an unfunded project
   | { type: "fieldOrder"; order: FieldOrder } // manual override (debug/UI)
   | { type: "cancelFieldOrder" } // clear the field general's active tactic — units revert to native doctrine
   | { type: "chooseArmyDoctrine"; id: string; faction?: Faction } // one army ID. The optional roster is for older clients.
