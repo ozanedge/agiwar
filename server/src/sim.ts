@@ -7,7 +7,7 @@ import type { Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, Doctrine
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
 import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
-import { modsFor, budgetFor, type ArmyMods } from "../../shared/doctrine.js";
+import { modsFor, budgetFor, armyFor, unitCost, unitHpFactor, unitSpeedFactor, type ArmyMods } from "../../shared/doctrine.js";
 import { ARTIFACTS, ULTIMATES, ultimateKey, resolveSpawn } from "../../shared/ultimates.js";
 
 // ---- ARTIFACT DROPS + ULTIMATES ----
@@ -71,7 +71,8 @@ export interface PlayerState {
   invest: Bonus; // purchased investment levels per kind
   turretBudget: number; // % of income auto-spent building turrets (separate from savings)
   advisor: FieldGeneral; // investment advisor (label + editable economic doctrine)
-  armyDoctrine: string; // once-per-match build identity (id from shared/doctrine.ts)
+  armyDoctrine: string; // army ID, retained in snapshots
+  nextAirSupport?: number;
   rally: { x: number; y: number; until: number } | null; // commitment point: forward units concentrate here until `until` tick
   fieldOrder: { kind: "defend" | "push"; target: DoctrineId | "all"; label: string; ovr: BehaviorSpec } | null; // the field general's ACTIVE tactic — overrides doctrine until the player cancels it
   queuedInvest: OutpostBonusKind | null; // a player-queued upgrade — pauses all other spending to save for it
@@ -92,6 +93,21 @@ export const playerMods = (g: GameState, owner: number): ArmyMods => modsFor(g.p
 export function applyArmyDoctrine(g: GameState, owner: number, id: string): void {
   const p = g.players[owner];
   if (!p) return;
+  const army = armyFor(id);
+  if (army) {
+    setFaction(g, owner, army.roster);
+    p.camps.find(c=>c.id==="aggressive")!.production.mix = {...army.attackMix};
+    const base = g.bases[owner];
+    const mods = modsFor(id);
+    base.hp = base.maxHp = Math.round(BASE_HP * mods.hqHpMult);
+    // The two built-in cannons spawn before the player chooses an army.
+    for (const u of g.units) {
+      if (u.owner === owner && u.unit === "baseturret") {
+        u.hp = u.maxHp = Math.round(UNIT_STATS[u.unit].maxHp * UNIT_HP_MULT * mods.turretHpMult);
+      }
+    }
+    if (army.support) p.nextAirSupport = g.tick + army.support.seconds * TICK_HZ;
+  }
   p.armyDoctrine = id;
   const b = budgetFor(id);
   for (const camp of p.camps) camp.production.budgetPct = b[camp.id];
@@ -396,7 +412,7 @@ export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, 
   const base = g.bases[owner];
   const jitter = g.units.length;
   const mods = playerMods(g, owner);
-  const hp = Math.round(UNIT_STATS[type].maxHp * UNIT_HP_MULT * playerBonus(g, owner).hp * (UNIT_STATS[type].building ? mods.turretHpMult : mods.hpMult));
+  const hp = Math.round(UNIT_STATS[type].maxHp * UNIT_HP_MULT * playerBonus(g, owner).hp * unitHpFactor(type, mods));
   const want = pos ?? { x: Math.max(0, Math.min(GRID_W - 1, base.x + (-2 + (jitter % 5)) * GRID_SCALE)), y: Math.max(0, Math.min(GRID_H - 1, base.y + (owner === 0 ? -1 : 1) * (1 + (jitter % 3)) * GRID_SCALE)) };
   const spot = freeSpotNear(g, type, 1, want.x, want.y); // never spawn on top of another unit
   g.units.push({
@@ -898,7 +914,7 @@ function decide(g: GameState, u: UnitState) {
   // FRACTIONAL speed: accumulate cells/tick (no integer-period rounding, so the per-type ratio is
   // exact — a tank with moveEvery 2× a gunner's moves at exactly half a gunner's speed, always).
   //   cells/tick = (GRID_SCALE / moveEvery) × Engines-speedup ÷ (global × doctrine × morale slowdowns)
-  const slow = SPEED_MULT * mods.speedMult * moraleSpeedFactor(g.players[u.owner].morale) * (u.slowMult ?? 1);
+  const slow = SPEED_MULT / unitSpeedFactor(u.unit, mods) * moraleSpeedFactor(g.players[u.owner].morale) * (u.slowMult ?? 1);
   const cellsPerTick = stats.stationary ? 0 : (GRID_SCALE / stats.moveEvery) * bonus.speed / slow * (u.isolated?.74:1) * (stats.flying?1:g.front.weather.speed);
   const acc = ((u as any)._acc || 0) + cellsPerTick;
   const stepBoost = Math.floor(acc); // whole cells to advance this tick (0,1,2…)
@@ -1178,7 +1194,16 @@ export function step(g: GameState) {
     let slots=CAP-g.units.filter(u=>u.owner===pi).length;
     const industry=1+.2*g.outposts.filter(a=>a.owner===pi&&a.linked&&a.facility==="Factory").length;
     const player = g.players[pi];
-    const mods = playerMods(g, pi);
+    // Free wings arrive even while saving for upgrades. At capacity hold one
+    // reinforcement until a slot opens instead of accumulating a backlog.
+    if (slots>0 && player.nextAirSupport != null && g.tick >= player.nextAirSupport) {
+      const support = armyFor(player.armyDoctrine)?.support;
+      if (support) {
+        spawnUnit(g, pi, "aggressive", support.unit);
+        slots--;
+        player.nextAirSupport = g.tick + support.seconds * TICK_HZ;
+      }
+    }
     // QUEUED UPGRADE: pause ALL other spending and bank income until we can afford it, then buy.
     const qk = player.queuedInvest;
     if (qk) {
@@ -1199,7 +1224,7 @@ export function step(g: GameState) {
       trainable.forEach((u, ui) => {
         const w = mix[u] || 0;
         if (w <= 0) return;
-        const cost = Math.round(UNIT_STATS[u].cost * mods.costMult); // doctrine-scaled train cost
+        const cost = unitCost(u, player.armyDoctrine); // doctrine-scaled train cost
         const spendShare = (pct / 100) * (w / total); // fraction of income on this unit
         const interval = Math.max(1, Math.round(cost / (INCOME_PER_TICK * industry * spendShare)));
         if ((g.tick + ci * 7 + ui * 13) % interval !== 0) return; // stagger camp×unit
@@ -1212,7 +1237,7 @@ export function step(g: GameState) {
     // turret budget auto-builds a protective turret ring (savings = the unspent remainder)
     if (slots>0 && player.turretBudget > 0) {
       const turretType = FACTION_TURRET[player.faction];
-      const tcost = Math.round(UNIT_STATS[turretType].cost * mods.turretCostMult);
+      const tcost = unitCost(turretType, player.armyDoctrine);
       const interval = Math.max(1, Math.round((tcost * 100) / (INCOME_PER_TICK * player.turretBudget)));
       if ((g.tick + pi * 5) % interval === 0 && player.resources >= tcost) {
         const spot = freeTurretSlot(g, pi);

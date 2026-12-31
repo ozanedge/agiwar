@@ -1,3 +1,4 @@
+import { modsFor, unitHpFactor } from "../../../shared/doctrine";
 import "./forgePreview.css";
 import { UNIT_STATS, UNIT_HP_MULT, roleName, type UnitType } from "../../../shared/units";
 import { lowFlash } from "./lighting";
@@ -5,7 +6,7 @@ import { loadSheet } from "./unitSheets";
 import { drawPlatform, drawProjection, modelBounds } from "./unitProjection";
 
 type Recipe = {
-  name: string; unit: UnitType; count: number; seconds: number;
+  armyId?: string; name: string; unit: UnitType; count: number; seconds: number;
   icon: string; colors: [string,string]; forge: () => void;
 };
 
@@ -93,7 +94,7 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
         <strong>${role}</strong>
         <p>${stats.blurb[0].toUpperCase() + stats.blurb.slice(1)}.</p>
         <dl><div><dt>Per wave</dt><dd>${count}</dd></div>
-        <div><dt>Base HP each</dt><dd>${Math.round(stats.maxHp * UNIT_HP_MULT)}</dd></div>
+        <div><dt>Base HP each</dt><dd>${Math.round(stats.maxHp * UNIT_HP_MULT * unitHpFactor(unit,modsFor(recipe.armyId)))}</dd></div>
         <div><dt>Cycle</dt><dd>${seconds}s</dd></div></dl>
         <button class="forge-confirm">Forge ${stats.label}</button>
       </div>`;

@@ -130,9 +130,7 @@ body.cinema #app #stage{top:0}
 body #doctrine,#app #matchmaking{
   background:linear-gradient(115deg,#03101577,#071c2180 66%,#06111aad),url(/units/crossing.webp) center / cover no-repeat;
 }
-body #doctrine .dpanel,#matchmaking .mmpanel{background:#061319ed;backdrop-filter:blur(14px);box-shadow:0 24px 85px #021012ab;border:1px solid #78b6b885}
-body #doctrine .dpanel h3{font:750 24px/1.24 system-ui,sans-serif;letter-spacing:-.03em;text-shadow:none}
-body #doctrine .dpanel .dsub{font:15px/1.5 system-ui,sans-serif}
+#matchmaking .mmpanel{background:#061319ed;backdrop-filter:blur(14px);box-shadow:0 24px 85px #021012ab;border:1px solid #78b6b885}
 #app #stage>canvas{touch-action:none}
 #app #stage #notice:not(:empty){background:#07161bed;max-width:min(338px,85%);font-size:14px}
 #app #stage:has(#decision) #notice{top:auto;bottom:105px}

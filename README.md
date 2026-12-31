@@ -1,5 +1,16 @@
 # AGIWAR friends edition
 
+## Choose your army
+
+Pick a card to deploy in solo or multiplayer. The 15-second countdown defaults to Ironclad. Each army starts with its own units and production budget. You can adjust spending during battle without losing the bonus.
+
+| Army | Specialty | Advantage |
+| --- | --- | --- |
+| Kestrel | Air | Start with a gunship and receive a free one every 90 seconds. At the unit cap, one reinforcement waits for a slot. |
+| Ember | Infantry | Infantry cost 20% less to train and move 15% faster. |
+| Ironclad | Vehicles | Ground vehicles have 25% more HP. The attack camp trains tanks from the start. |
+| Citadel | Buildings | Start with two turrets. HQ and turrets have 25% more HP. Manual and automatic turret builds cost 25% less. |
+
 ## River campaign
 
 Destroy the enemy HQ to win. Your HQ must fall for you to lose. If both are destroyed on the same tick, the match ends in a draw. Territory and supply affect the fighting, and there is no score limit or timer. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
@@ -10,13 +21,13 @@ A connected bridgehead or nearby ground force lets you spend 110 credits to demo
 
 ## Unit matchups
 
-Click a unit to see its role, target class and damage against each class. Select two artifacts to see your faction’s unit or squad on the forge platform. Click or tap the preview to enlarge it. Drag horizontally or use the arrow keys to turn the model. Low flash and reduced motion stop the automatic rotation. Inspecting a combination costs nothing until you press **Forge**.
+Click a unit to see its role, target class and damage against each class. Select two artifacts to see your army’s unit or squad on the forge platform. Click or tap the preview to enlarge it. Drag horizontally or use the arrow keys to turn the model. Low flash and reduced motion stop the automatic rotation. Inspecting a combination costs nothing until you press **Forge**.
 
 - Anti-infantry weapons deal **2×** base damage to infantry and swarms. Anti-armor weapons deal **1.6×** to vehicles, mechs, turrets, sites and HQs.
 - Only air defenses can attack aircraft. Direct rocket and missile hits always bring them down. Other anti-air weapons use the multiplier shown in the inspector.
 - Specialists cover two classes with reduced multipliers. Off-role ground fire deals **0.1×** damage. Unarmed scouts provide vision.
 - Protect powerful guns behind tougher escorts. A Railgun Walker has 36 HP before bonuses, a Medium Tank has 160 and a Mammoth Tank has 240. Units prioritize aircraft they can hit, then targets they counter within range.
-- Both factions start with a 70/30 split of the attack budget between infantry and rocket troops. Ask for “rocket troops” in Orders to train more.
+- All four armies start with rocket troops. Ask for “rocket troops” in Orders to train more.
 
 ## Battlefield controls
 

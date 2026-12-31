@@ -223,32 +223,6 @@
       .mmsub { color: rgba(0,255,209,.5); font-size: 11px; max-width: 320px; line-height: 1.5; }
       .mmskip { margin-top: 6px; padding: 11px 18px; font-size: 14px; letter-spacing: .06em; border-color: var(--accent); color: #eafffb; }
       .mmskip:hover:not(:disabled) { background: rgba(0,255,209,.18); box-shadow: 0 0 14px rgba(0,255,209,.3); }
-      /* army doctrine picker (match start) */
-      #doctrine { position: absolute; inset: 0; z-index: 46; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(2,6,10,.72), rgba(2,6,10,.92)); backdrop-filter: blur(3px); }
-      .dpanel { position: relative; width: min(880px, 92%); border: 1px solid var(--edge); border-radius: 10px; background: var(--bg-panel); padding: 18px; box-shadow: 0 0 40px rgba(0,255,209,.12); }
-      .dtimer { position: absolute; top: 16px; right: 18px; width: 48px; height: 48px; }
-      .dtimer .trk { fill: none; stroke: rgba(0,255,209,.14); stroke-width: 3; }
-      .dtimer .ring { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; filter: drop-shadow(0 0 4px rgba(0,255,209,.6)); }
-      .dtimer text { fill: var(--text); font: 700 14px "JetBrains Mono", monospace; text-anchor: middle; }
-      .dpanel h3 { margin: 0 0 2px; color: var(--accent); letter-spacing: .14em; text-transform: uppercase; font-size: 15px; text-shadow: 0 0 10px rgba(0,255,209,.5); }
-      .dsub { color: rgba(0,255,209,.5); font-size: 11px; margin-bottom: 12px; }
-      .facrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
-      .facbtn { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 11px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: rgba(255,255,255,.03); cursor: pointer; transition: background .12s, box-shadow .12s, border-color .12s; }
-      .facbtn .facn { color: var(--fac); font-weight: 700; font-size: 14px; letter-spacing: .06em; }
-      .facbtn .facb { color: #9db8b2; font-size: 10.5px; line-height: 1.4; }
-      .facbtn:hover { background: rgba(255,255,255,.06); }
-      .facbtn.sel { border-color: var(--fac); background: color-mix(in srgb, var(--fac) 14%, transparent); box-shadow: 0 0 14px color-mix(in srgb, var(--fac) 35%, transparent); }
-      .facros { color: #9db8b2; font-size: 10.5px; letter-spacing: .03em; margin: 0 2px 14px; opacity: .9; }
-      .dcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-      .dcard { text-align: left; display: grid; grid-template-columns: 64px 1fr; grid-template-rows: auto auto auto; column-gap: 13px; row-gap: 3px; align-items: center; padding: 13px 14px; border: 1px solid rgba(0,255,209,.2); border-radius: 8px; background: rgba(0,255,209,.04); cursor: pointer; transition: background .12s, box-shadow .12s, transform .08s; }
-      .dcard .dicon { grid-column: 1; grid-row: 1 / 4; width: 64px; height: 64px; color: var(--accent); filter: drop-shadow(0 0 9px rgba(0,255,209,.45)); }
-      .dcard .dico-svg { width: 100%; height: 100%; display: block; }
-      .dcard .dl, .dcard .dh, .dcard .db { grid-column: 2; }
-      .dcard:hover { background: rgba(0,255,209,.12); box-shadow: 0 0 16px rgba(0,255,209,.25); transform: translateY(-2px); }
-      .dcard.cur { border-color: var(--accent); box-shadow: 0 0 12px rgba(0,255,209,.3); }
-      .dcard .dl { color: #eafffb; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
-      .dcard .dh { color: var(--accent); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
-      .dcard .db { color: #9db8b2; font-size: 10.5px; line-height: 1.4; }
       /* strategic fork banner (a commander asks for a decision) */
       #decision { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 44; width: min(560px, 78%); border: 1px solid var(--accent); border-radius: 9px; background: var(--bg-panel); backdrop-filter: blur(6px); padding: 11px 13px 9px; box-shadow: 0 0 26px rgba(0,255,209,.22); animation: endfade .25s ease both; }
       /* three clear bands: big title, then the situation, then the choices */
@@ -277,7 +251,7 @@
   <body>
     <div id="app">
       <div id="topbar">
-        <div id="title">AGIWAR<small>battle command · {{release}}</small></div>
+        <div id="title">AGIWAR<small><span id="army-name">battle command</span> · {{release}}</small></div>
         <span class="tbl">⚑ Morale</span>
         <div class="mbar"><i id="mfill"></i></div>
         <span id="mpct" class="sub"></span>

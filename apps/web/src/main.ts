@@ -17,8 +17,9 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Container, Graphics, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT } from "../../../shared/units.js";
-import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
+import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTION_META } from "../../../shared/units.js";
+import { showArmyPicker } from "./armyPicker";
+import { armyFor, modsFor, unitCost, unitSpeedFactor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
 import { ARTIFACTS, ULTIMATES, ultimateFor, resolveSpawn, type Ultimate } from "../../../shared/ultimates.js";
 import { beamEnvelope, lightLevel, lowFlash, setupLighting } from "./lighting";
@@ -307,6 +308,8 @@ let engine: Worker;
 function disconnected(reason:string) {
   menu.close();
   forgeView?.destroy(); forgeView = null;
+  closeArmyPicker?.(); closeArmyPicker = undefined;
+  document.getElementById("standby")?.remove();
   dock.finish();
   hideMatchmaking();
   const el=document.getElementById("endscreen")!;
@@ -333,7 +336,8 @@ function connect() {
     const msg: ServerMsg = ev.data;
     if (msg.type === "state" || msg.type === "camps") hideMatchmaking(); // a room exists → matched
     if (msg.type === "state") {
-      if (awaitingStart) { awaitingStart = false; document.getElementById("standby")?.remove(); }
+      if (closeArmyPicker && msg.tick > 0) { closeArmyPicker(); closeArmyPicker = undefined; }
+      if (awaitingStart && msg.tick > 0) { awaitingStart = false; document.getElementById("standby")?.remove(); }
       if (!latestState) centerOnBase(msg);
       latestState = msg;
       if (viewButton.disabled && !contextLost) viewButton.disabled=false;
@@ -350,7 +354,7 @@ function connect() {
     else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
     else if (msg.type === "gameover") { if (solo) writeSave(null); showEndscreen(msg.won, msg.draw); ops.results(); }
-    else if (msg.type === "doctrineOffer") { showDoctrinePicker(msg.current, msg.faction); }
+    else if (msg.type === "doctrineOffer") { chooseArmy(); }
     else if (msg.type === "decision") { showDecision(msg); }
   };
   const navigation=performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming|undefined;
@@ -450,8 +454,8 @@ function slotHtml(t: number | null): string {
   const a = ARTIFACTS[t];
   return `<button class="slot filled" aria-label="Remove ${a.name}" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</button>`;
 }
-// the forging player's faction (live state if present, else the in-picker choice)
-const myFaction = (): Faction => (latestState?.faction ?? pickedFaction ?? "anthropic");
+// Equipment roster of the army in the current match.
+const myFaction = (): Faction => (latestState?.faction ?? "anthropic");
 // an ultimate's display name = the faction-specific unit it summons (e.g. Mammoth Tank vs Tiberium Behemoth).
 function ultDisplayName(ult: Ultimate): string {
   if (ult.effect.kind !== "spawn") return ult.name;
@@ -481,7 +485,7 @@ function renderForge() {
     btn.onclick = forge;
     if (ult?.effect.kind === "spawn") {
       forgeView = forgePreview(prev, {
-        ...resolveSpawn(ult.effect, myFaction()), name: ultDisplayName(ult), seconds: ult.intervalSec, forge,
+        ...resolveSpawn(ult.effect, myFaction()), armyId: latestState?.armyDoctrine, name: ultDisplayName(ult), seconds: ult.intervalSec, forge,
         colors: [hexCss(ARTIFACTS[a].color), hexCss(ARTIFACTS[b].color)],
         icon: ULT_ICON[ult.id] ?? "",
       });
@@ -1152,6 +1156,8 @@ function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 function showEndscreen(won: boolean, draw: boolean) {
   menu.close();
   forgeView?.destroy(); forgeView = null;
+  closeArmyPicker?.(); closeArmyPicker = undefined;
+  document.getElementById("standby")?.remove();
   dock.finish();
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
@@ -1164,100 +1170,21 @@ function showEndscreen(won: boolean, draw: boolean) {
 }
 function restart(againstBot:boolean) { writeSave(null); location.assign(againstBot?"/play?solo":"/play"); }
 
-// ---- army doctrine picker (once per match, #4): your build identity ----
-const DOCTRINE_SECONDS = 15;
-// HUGE per-doctrine icons so each build identity reads instantly (line-art, inherits currentColor)
-const DOCTRINE_SVG: Record<string, string> = {
-  // Combined Arms — shield + star: all-around, no weakness
-  balanced: `<path d="M32 5 L55 14 V30 C55 47 32 60 32 60 C32 60 9 47 9 30 V14 Z" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M32 17 L36.5 27.5 L48 29 L39.5 37 L42 48.5 L32 42.5 L22 48.5 L24.5 37 L16 29 L27.5 27.5 Z" fill="currentColor" fill-opacity=".55"/>`,
-  // Vanguard — three racing chevrons: fast blitz
-  vanguard: `<g fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19 L27 32 L11 45"/><path d="M26 19 L42 32 L26 45" opacity=".7"/><path d="M41 19 L53 32 L41 45" opacity=".42"/></g>`,
-  // Bastion — crenellated fortress + gate: turtle/turrets
-  bastion: `<path d="M11 27 H18 V22 H25 V27 H32 V22 H39 V27 H46 V22 H53 V27 H53 V53 H11 Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M27 53 V42 a5 5 0 0 1 10 0 V53 Z" fill="currentColor" fill-opacity=".5"/>`,
-  // Phantom — eye + crosshair: see first, strike, fade
-  phantom: `<path d="M6 32 C20 17 44 17 58 32 C44 47 20 47 6 32 Z" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="32" cy="32" r="7.5" fill="currentColor" fill-opacity=".6"/><g stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="32" y1="12" x2="32" y2="18"/><line x1="32" y1="46" x2="32" y2="52"/></g>`,
-  // Highland — mountain peaks + summit flag: own the heights
-  highland: `<path d="M5 53 L23 21 L34 39 L44 17 L59 53 Z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M19 29 L23 21 L27 29 Z" fill="#eafffb" fill-opacity=".55"/><line x1="44" y1="17" x2="44" y2="6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M44 6 L55 9.5 L44 13 Z" fill="currentColor" fill-opacity=".7"/>`,
-  // Industry — cog + core: eco/tech engine
-  industry: `<g stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><line x1="46" y1="32" x2="53" y2="32"/><line x1="42" y1="42" x2="47" y2="47"/><line x1="32" y1="46" x2="32" y2="53"/><line x1="22" y1="42" x2="17" y2="47"/><line x1="18" y1="32" x2="11" y2="32"/><line x1="22" y1="22" x2="17" y2="17"/><line x1="32" y1="18" x2="32" y2="11"/><line x1="42" y1="22" x2="47" y2="17"/></g><circle cx="32" cy="32" r="14" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="3"/><circle cx="32" cy="32" r="6" fill="currentColor" fill-opacity=".55"/>`,
-};
-const doctrineIconSVG = (id: string) => `<svg class="dico-svg" viewBox="0 0 64 64" aria-hidden="true">${DOCTRINE_SVG[id] ?? DOCTRINE_SVG.balanced}</svg>`;
-let doctrineTimer: number | undefined;
-let awaitingStart = false; // picked a doctrine, waiting for the (paused) sim to begin — dismissed on the first live state
-let pickedFaction: Faction = "anthropic"; // chosen in the picker; sent with the doctrine
-function pickDoctrine(id: string) {
-  clearInterval(doctrineTimer);
-  sendCmd({ type: "chooseArmyDoctrine", id, faction: pickedFaction });
-  document.getElementById("doctrine")?.remove();
-  // the sim is paused server-side until everyone has picked — show a standby cue until it starts
-  awaitingStart = true;
-  if (!document.getElementById("standby")) {
-    const s = document.createElement("div");
-    s.id = "standby";
-    s.style.cssText = "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:40;background:rgba(2,6,10,.55);backdrop-filter:blur(2px)";
-    s.innerHTML = `<div style="padding:18px 26px;border:1px solid var(--accent);border-radius:10px;background:var(--bg-panel);color:#eafffb;font-weight:600;letter-spacing:.04em;box-shadow:0 0 26px rgba(0,255,209,.2)">▸ Standing by — waiting for the battle to begin…</div>`;
-    stage.appendChild(s);
-  }
-}
-function factionRosterText(f: Faction): string {
-  const roles: [string, string][] = [["aggressive", "Attack"], ["defensive", "Defense"], ["builder", "Builder"], ["recon", "Recon"]];
-  return roles.map(([r, lbl]) => `${lbl}: ${UNIT_STATS[FACTION_ROLE_UNIT[f][r as keyof typeof FACTION_ROLE_UNIT["anthropic"]]].label}`).join(" · ");
-}
-function showDoctrinePicker(current: string, faction: Faction = "anthropic") {
-  clearInterval(doctrineTimer);
-  document.getElementById("doctrine")?.remove();
-  pickedFaction = faction;
-  const C = 2 * Math.PI * 18; // ring circumference for the spindown
-  const el = document.createElement("div");
-  el.id = "doctrine";
-  el.innerHTML =
-    `<div class="dpanel">` +
-    `<svg class="dtimer" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="18"/><circle class="ring" cx="22" cy="22" r="18"/><text id="dtnum" x="22" y="26.5">${DOCTRINE_SECONDS}</text></svg>` +
-    `<h3>Choose your army</h3>` +
-    `<div class="dsub">Choose a faction and doctrine. Protect your HQ and destroy the enemy HQ to win. Press M for the map.</div>` +
-    `<div class="facrow"></div>` +
-    `<div class="facros"></div>` +
-    `<div class="dcards"></div></div>`;
-  const facrow = el.querySelector(".facrow") as HTMLElement;
-  const facros = el.querySelector(".facros") as HTMLElement;
-  for (const f of FACTIONS) {
-    const meta = FACTION_META[f];
-    const b = document.createElement("button");
-    b.className = "facbtn" + (f === pickedFaction ? " sel" : "");
-    b.dataset.f = f;
-    b.style.setProperty("--fac", hexCss(meta.color));
-    b.innerHTML = `<span class="facn">${meta.label}</span><span class="facb">${meta.blurb}</span>`;
-    b.onclick = () => {
-      pickedFaction = f;
-      facrow.querySelectorAll(".facbtn").forEach((x) => x.classList.toggle("sel", (x as HTMLElement).dataset.f === f));
-      facros.textContent = factionRosterText(f);
-      el.style.setProperty("--accent", hexCss(meta.color));
-    };
-    facrow.appendChild(b);
-  }
-  facros.textContent = factionRosterText(pickedFaction);
-  const cards = el.querySelector(".dcards")!;
-  for (const d of ARMY_DOCTRINES) {
-    const c = document.createElement("button");
-    c.className = "dcard" + (d.id === current ? " cur" : "");
-    c.innerHTML = `<div class="dicon">${doctrineIconSVG(d.id)}</div><div class="dl">${d.label}</div><div class="dh">${d.hint}</div><div class="db">${d.blurb}</div>`;
-    c.onclick = () => pickDoctrine(d.id);
-    cards.appendChild(c);
-  }
-  document.body.appendChild(el);
-  // 15s circular spindown → auto-pick Combined Arms (balanced) on timeout
-  const ring = el.querySelector(".ring") as SVGCircleElement;
-  ring.style.strokeDasharray = `${C}`;
-  ring.style.strokeDashoffset = "0";
-  ring.style.transition = `stroke-dashoffset ${DOCTRINE_SECONDS}s linear`;
-  requestAnimationFrame(() => { ring.style.strokeDashoffset = `${C}`; });
-  const num = el.querySelector("#dtnum")!;
-  let left = DOCTRINE_SECONDS;
-  doctrineTimer = window.setInterval(() => {
-    left -= 1;
-    num.textContent = String(Math.max(0, left));
-    if (left <= 0) pickDoctrine("balanced");
-  }, 1000);
+// One choice determines the entire army. The command name stays compatible
+// with existing multiplayer logs and solo checkpoints.
+let closeArmyPicker: (()=>void) | undefined;
+let awaitingStart = false;
+function chooseArmy() {
+  closeArmyPicker?.();
+  closeArmyPicker = showArmyPicker(army => {
+    closeArmyPicker = undefined;
+    awaitingStart = true;
+    sendCmd({ type:"chooseArmyDoctrine", id:army.id });
+    const waiting = document.createElement("div");
+    waiting.id = "standby";
+    waiting.textContent = army.name + " ready · Waiting for battle";
+    stage.appendChild(waiting);
+  });
 }
 
 // ---- strategic fork banner (#1/#5): a commander asks; you answer (or it auto-resolves) ----
@@ -1396,6 +1323,16 @@ function render(s: StateMsg, firing = false) {
 
 function updateHud(s:StateMsg) {
   dock.update(s);
+  const army = armyFor(s.armyDoctrine);
+  const badge = document.getElementById("army-name")!;
+  if (army) {
+    if (badge.textContent!==army.name) {
+      badge.textContent=army.name;
+      badge.style.color=army.color;
+    }
+    const eta = s.nextAirSupport == null ? "" : " Next gunship in " + Math.max(0,Math.ceil((s.nextAirSupport-s.tick)/10)) + "s.";
+    badge.title=army.specialty+" · "+army.perk+eta;
+  }
   if (hovered) hovered = s.units.find((u) => u.id === hovered!.id) ?? null;
   if (pinned) pinned = s.units.find((u) => u.id === pinned!.id) ?? null; // drop the pin if the unit died
   updateReadout();
@@ -2179,8 +2116,11 @@ function unitDims(u: StateMsg["units"][number]) {
   return { fp, rad, lift, H, sc };
 }
 const UNIT_LN = { color: 0x05080b, width: 1, alpha: 0.55 };
-// unit BODY color = faction (Anthropic orange / OpenAI light grey); GLOW = allegiance (cyan ally / red enemy).
-const factionColorOf = (u: StateMsg["units"][number], s: StateMsg): number => FACTION_META[((s.factions?.[u.owner] ?? "anthropic") as Faction)].color;
+// Army livery identifies the roster. The ground glow always identifies friend or foe.
+const factionColorOf = (u: StateMsg["units"][number], s: StateMsg): number => {
+  const army=armyFor(s.armies?.[u.owner]);
+  return army ? parseInt(army.color.slice(1),16) : FACTION_META[s.factions?.[u.owner] ?? "anthropic"].color;
+};
 const GLOW_OWN = 0x42ffe3, GLOW_ENEMY = 0xff4a4d;
 
 // CHEAP per-tick bits (cleared + redrawn each state — a handful of shapes). The expensive z-stack
@@ -2190,7 +2130,7 @@ function drawUnitBase(g: Graphics, u: StateMsg["units"][number], s: StateMsg, ba
   const { fp, rad } = unitDims(u);
   const ult = u.scale != null; // ULTIMATE-spawned unit → bright purple ring (below)
   const glow = u.owner === s.you ? GLOW_OWN : GLOW_ENEMY; // ground glow = allegiance (cyan ally / red enemy)
-  const body = factionColorOf(u, s); // faction color (for the turret pedestal)
+  const body = factionColorOf(u, s); // turret pedestal
   // soft DIRECTIONAL contact shadow (key light upper-left → shadow falls down-right), layered for a
   if(u.isolated&&u.owner===s.you)g.ellipse(0,1,rad+4,(rad+4)*.55).stroke({color:0xffad53,width:1.3,alpha:.85});
   // blurred penumbra → tight contact core, so the unit reads as grounded rather than a flat disc.
@@ -2292,7 +2232,10 @@ function spriteArt(u: StateMsg["units"][number], s: StateMsg, sh: UnitSheet): Sp
     shadowSpr = new Sprite(sh.shadow[sheetDir(sh, u)]); shadowSpr.anchor.set(sh.j.ax, sh.j.ay); shadowSpr.scale.set(k * (sh.j.w / (sh.j.sw ?? sh.j.w))); shadowSpr.alpha = 0.6;
     shadowSpr.position.set(lift * 0.22, lift * 0.1); cont.addChild(shadowSpr);
   }
-  const spr = new Sprite(sh.tex[sheetDir(sh, u)]); spr.anchor.set(sh.j.ax, sh.j.ay); spr.scale.set(k); spr.tint=u.owner===s.you?0xb2efff:0xffb5ab; spr.y = -lift; cont.addChild(spr);
+  const spr = new Sprite(sh.tex[sheetDir(sh, u)]); spr.anchor.set(sh.j.ax, sh.j.ay); spr.scale.set(k);
+  const team=u.owner===s.you?0xb2efff:0xffb5ab;
+  spr.tint=armyFor(s.armies?.[u.owner]) ? lerpColor(team,factionColorOf(u,s),.35) : team;
+  spr.y = -lift; cont.addChild(spr);
   let spinner: Graphics | null = null;
   const rotor = sh.j.meta?.rotor;
   if (rotor) {
@@ -2322,7 +2265,7 @@ function unitArt(u: StateMsg["units"][number], s: StateMsg): { root: Container; 
   if (sh) return spriteArt(u, s, sh);
   const cont = new Container();
   const ult = u.scale != null; // ULTIMATE-spawned unit → purple accents + purple ring (in drawUnitBase)
-  const side = factionColorOf(u, s); // body = faction color (Anthropic orange / OpenAI light grey)
+  const side = factionColorOf(u, s);
   const acc = ult ? 0xd6a8ff : u.camp ? DOCTRINE_COLOR[u.camp] : 0x9aa6b2;
   const fam = famOf(u.unit);
   const { fp, lift, H, sc } = unitDims(u);
@@ -2534,6 +2477,9 @@ function updateReadout() {
   if (!u || !latestState) { readoutEl.innerHTML = `<span class="sub">Click to inspect · Right-click for orders</span>`; return; }
   const s = latestState, st = UNIT_STATS[u.unit];
   const mine = u.owner === s.you;
+  const armyId = s.armies?.[u.owner] ?? (mine ? s.armyDoctrine : undefined);
+  const army = armyFor(armyId);
+  const move = +(st.moveEvery / unitSpeedFactor(u.unit, modsFor(armyId))).toFixed(2);
   const b = mine ? s.bonuses : { income: 1, range: 1, hp: 1, damage: 1, armor: 0, speed: 1 }; // multipliers; we only know OUR upgrades
   const pct = (m: number) => Math.round((m - 1) * 100); // multiplier → +% for display
   const lv = (k: string) => (mine ? s.invest[k as keyof typeof s.invest] || 0 : 0);
@@ -2592,10 +2538,10 @@ function updateReadout() {
     stat("Accuracy", st.accuracy > 0 ? Math.round(st.accuracy * 100) + "%" : "—") +
     stat("Vision", String(vision), b.range > 1 ? `+${pct(b.range)}%` : "") +
     stat("Fire rate", !st.dmg ? "—" : st.rearmSecs ? `${st.rearmSecs}s reload` : `every ${st.attackEvery}t`) +
-    stat("Move", st.stationary ? "stationary" : `every ${st.moveEvery}t${st.flying ? " ✈" : ""}`, b.speed > 1 ? `+${pct(b.speed)}%` : "") +
+    stat("Move", st.stationary ? "stationary" : `every ${move}t${st.flying ? " ✈" : ""}`, b.speed > 1 ? `+${pct(b.speed)}%` : "") +
     `</div>` +
     `<div class="uc-ups"><div class="uc-ups-h">${mine ? "UPGRADES ON THIS UNIT" : "ENEMY — upgrades unknown"}</div>${mine ? upRows : ""}</div>` +
-    `<div class="uc-foot">${ground} · cost ${st.cost} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
+    `<div class="uc-foot">${army ? army.name+" · " : ""}${ground} · cost ${unitCost(u.unit,armyId)} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
     `</div>`;
 }
 

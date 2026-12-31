@@ -161,7 +161,9 @@ export interface StateMsg {
   queuedInvest: OutpostBonusKind | null; // an upgrade the player has queued — all other spending pauses to save for it
   morale: number; // 0..1 team morale — low morale degrades unit speed + accuracy
   boosterCost: number; // current cost to buy a morale booster (scales with army size)
-  armyDoctrine: string; // recipient's chosen build identity (id from shared/doctrine.ts); "balanced" until chosen
+  armyDoctrine: string; // chosen army ID (legacy snapshot key)
+  armies?: string[]; // army IDs by player
+  nextAirSupport?: number;
   rally: { x: number; y: number } | null; // recipient's active rally/commitment point (units concentrate here)
   front: import("./front").Intel;
   drops: ArtifactDrop[]; // this client's un-harvested artifact drops on the map
@@ -212,12 +214,12 @@ export interface GameOver {
   draw: boolean;
 }
 
-/** Sent once on connect: prompt the player to pick a one-per-match army doctrine (build identity).
- *  The full option list is static (shared/doctrine.ts ARMY_DOCTRINES); this just opens the picker. */
+/** Sent once on connect: prompt the player to choose one army.
+ *  The full option list is static (shared/doctrine.ts ARMIES); this just opens the picker. */
 export interface DoctrineOffer {
   type: "doctrineOffer";
-  current: string; // currently-applied doctrine id (defaults to "balanced" until chosen)
-  faction: Faction; // currently-selected faction (defaults to "anthropic" until chosen)
+  current: string; // timeout army ID
+  faction: Faction; // default equipment roster for legacy clients
 }
 
 /** A strategic FORK the player's commander surfaces at a key moment. The player answers with one
@@ -260,7 +262,7 @@ export type ClientMsg =
   | { type: "cancelInvest" } // clear the queued upgrade and resume normal spending
   | { type: "fieldOrder"; order: FieldOrder } // manual override (debug/UI)
   | { type: "cancelFieldOrder" } // clear the field general's active tactic — units revert to native doctrine
-  | { type: "chooseArmyDoctrine"; id: string; faction?: Faction } // pick the once-per-match build identity + faction
+  | { type: "chooseArmyDoctrine"; id: string; faction?: Faction } // one army ID. The optional roster is for older clients.
   | { type: "decide"; id: number; key: string } // answer a commander's strategic fork
   | { type: "setRally"; x: number; y: number } // set a rally/commitment point (double-click the map)
   | { type: "skipToBot" } // stop waiting for a live opponent — start a single-player (bot) match now
