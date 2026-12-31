@@ -9,15 +9,18 @@ import {fieldOrders,groundCell,targetAt} from "./fieldOrders";
 import type {Point} from "../../../shared/front";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
+import { sheets, sheetFor, type UnitSheet } from "./unitSheets";
+import { projModel } from "./unitProjection";
+import { forgePreview } from "./forgePreview";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
-import { Application, Assets, Container, Graphics, Rectangle, RenderTexture, Sprite, Text, Texture } from "pixi.js";
+import { Application, Container, Graphics, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT, ultUnitFor } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, type Faction, FACTIONS, FACTION_META, FACTION_ROLE_UNIT } from "../../../shared/units.js";
 import { ARMY_DOCTRINES, modsFor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
-import { ARTIFACTS, ULTIMATES, ultimateFor } from "../../../shared/ultimates.js";
+import { ARTIFACTS, ULTIMATES, ultimateFor, resolveSpawn, type Ultimate } from "../../../shared/ultimates.js";
 import { beamEnvelope, lightLevel, lowFlash, setupLighting } from "./lighting";
 import { Fx, RAMP } from "./fx";
 
@@ -303,6 +306,7 @@ app.canvas.addEventListener("dblclick", (e) => {
 let engine: Worker;
 function disconnected(reason:string) {
   menu.close();
+  forgeView?.destroy(); forgeView = null;
   dock.finish();
   hideMatchmaking();
   const el=document.getElementById("endscreen")!;
@@ -407,12 +411,16 @@ function clearSlot(which: 0 | 1) { if (which === 0) slotA = null; else slotB = n
 
 // diff-based: only rebuild the cards/bench when inventory or selection changes (no per-frame churn);
 // the active-ultimate clocks tick every frame but only their width/text update (cheap).
-let lastCardSig = "", lastUltSig = "";
+let lastCardSig = "", lastForgeSig = "", lastUltSig = "";
+let forgeView: ReturnType<typeof forgePreview> | null = null;
 const ultRows: { bar: HTMLElement; secs: HTMLElement }[] = [];
 function updateInventory(s: StateMsg) {
   const inv = s.artifacts ?? [0, 0, 0, 0, 0];
-  const sig = inv.join(",") + "|" + slotA + "," + slotB;
-  if (sig !== lastCardSig) { lastCardSig = sig; renderCards(inv); renderForge(inv); }
+  // A newly harvested artifact updates the counts without interrupting the turntable.
+  const pair = s.faction + "|" + slotA + "," + slotB;
+  const sig = inv.join(",") + "|" + pair;
+  if (sig !== lastCardSig) { lastCardSig = sig; renderCards(inv); }
+  if (pair !== lastForgeSig) { lastForgeSig = pair; renderForge(); }
   const us = s.ultimates ?? [];
   const usig = us.map((u) => u.id).join(",");
   if (usig !== lastUltSig) { lastUltSig = usig; renderUlts(us); }
@@ -440,22 +448,19 @@ function renderCards(inv: number[]) {
 function slotHtml(t: number | null): string {
   if (t === null) return `<div class="slot empty">+</div>`;
   const a = ARTIFACTS[t];
-  return `<div class="slot filled" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</div>`;
+  return `<button class="slot filled" aria-label="Remove ${a.name}" style="color:${hexCss(a.color)}">${ART_ICON[a.key] ?? ""}</button>`;
 }
 // the forging player's faction (live state if present, else the in-picker choice)
 const myFaction = (): Faction => (latestState?.faction ?? pickedFaction ?? "anthropic");
 // an ultimate's display name = the faction-specific unit it summons (e.g. Mammoth Tank vs Tiberium Behemoth).
-function ultDisplayName(ult: { effect: { kind: string; unit?: UnitType; count?: number }; name: string } | undefined): string {
-  if (!ult) return "?";
-  const eff = ult.effect;
-  if (eff.kind === "spawn" && eff.unit) {
-    const unit = ultUnitFor(eff.unit, myFaction());
-    const count = unit === "nod_dronewing" ? 1 : eff.count ?? 1;
-    return UNIT_STATS[unit].label + (count > 1 ? ` ×${count}` : "");
-  }
-  return ult.name;
+function ultDisplayName(ult: Ultimate): string {
+  if (ult.effect.kind !== "spawn") return ult.name;
+  const {unit, count} = resolveSpawn(ult.effect, myFaction());
+  return UNIT_STATS[unit].label + (count > 1 ? ` ×${count}` : "");
 }
-function renderForge(_inv: number[]) {
+function renderForge() {
+  forgeView?.destroy();
+  forgeView = null;
   forgeEl.replaceChildren();
   const bench = document.createElement("div"); bench.className = "bench";
   bench.innerHTML = slotHtml(slotA) + `<span class="plus">+</span>` + slotHtml(slotB);
@@ -466,16 +471,30 @@ function renderForge(_inv: number[]) {
   const btn = document.createElement("button"); btn.className = "send"; btn.textContent = "⚡ Forge";
   if (slotA !== null && slotB !== null) {
     const ult = ultimateFor(slotA, slotB);
-    const unit = ult?.effect.kind === "spawn" ? ultUnitFor(ult.effect.unit, myFaction()) : undefined;
-    const description = unit ? `<b>${roleName(unit)}</b><br>${UNIT_STATS[unit].blurb}` : ult?.blurb ?? "";
-    prev.innerHTML = `<span class="fhead"><span class="fico">${ULT_ICON[ult?.id ?? ""] ?? ""}</span><span class="fn">${ultDisplayName(ult)}</span></span><span class="fb">${description}</span>`;
+    const a = slotA, b = slotB;
     btn.disabled = false;
-    btn.onclick = () => { sendCmd({ type: "forgeUltimate", a: slotA, b: slotB }); resetForge(); if (latestState) updateInventory(latestState); };
+    const forge = () => {
+      sendCmd({ type: "forgeUltimate", a, b });
+      resetForge();
+      if (latestState) updateInventory(latestState);
+    };
+    btn.onclick = forge;
+    if (ult?.effect.kind === "spawn") {
+      forgeView = forgePreview(prev, {
+        ...resolveSpawn(ult.effect, myFaction()), name: ultDisplayName(ult), seconds: ult.intervalSec, forge,
+        colors: [hexCss(ARTIFACTS[a].color), hexCss(ARTIFACTS[b].color)],
+        icon: ULT_ICON[ult.id] ?? "",
+      });
+    } else {
+      prev.textContent = ult.name + " · " + ult.blurb;
+    }
   } else {
-    prev.innerHTML = `<span class="fb">Tap two artifact cards (same or different) to preview an ultimate.</span>`;
+    prev.innerHTML = `<span class="fb">Select two artifacts to preview a unit. You can use two of the same kind.</span>`;
     btn.disabled = true;
   }
   forgeEl.append(bench, prev, btn);
+  // Keep both the model and confirmation visible when the rail is short.
+  if (forgeView) forgeEl.scrollIntoView?.({block:"nearest"});
 }
 function renderUlts(us: StateMsg["ultimates"]) {
   ultsEl.replaceChildren(); ultRows.length = 0;
@@ -1132,6 +1151,7 @@ function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
 function showEndscreen(won: boolean, draw: boolean) {
   menu.close();
+  forgeView?.destroy(); forgeView = null;
   dock.finish();
   const el = document.getElementById("endscreen")!;
   el.innerHTML =
@@ -1351,7 +1371,7 @@ function render(s: StateMsg, firing = false) {
     resetFog(s.seed, s.gridW, s.gridH);
     for (const e of unitViews.values()) e.holder.destroy({ children: true, context: true, style: true }); // new match → drop stale holders
     unitViews.clear();
-    resetForge(); lastCardSig = ""; lastUltSig = ""; // new match → reset forge bench + force a fresh render
+    resetForge(); lastForgeSig = ""; lastCardSig = ""; lastUltSig = ""; // new match → reset forge bench + force a fresh render
   }
   renderFog(s); // unexplored = black · explored = dim memory · visible = bright
   // transient entities (rebuilt each state); units are persistent + interpolated, so don't wipe them
@@ -2250,41 +2270,7 @@ function drawRunLegs(g: Graphics, side: number, phase: number, moving: boolean) 
 }
 
 // ---- BAKED UNIT SPRITES ----
-// Pre-rendered 3D sprite sheets (apps/web/baker → public/units): each unit type is rendered from the
-// game's exact iso camera at DIRS headings (+ animation frames for walkers), loaded lazily the first
-// time the type appears. Until its sheet arrives a unit uses the legacy vector art, then swaps.
-interface SheetFrame { x: number; y: number; w: number; h: number; tx: number; ty: number; page: number }
-interface SheetJson {
-  type: string; res: number; dirs: number; frames: number; w: number; h: number; ax: number; ay: number; flyer: boolean;
-  pages: string[]; f: SheetFrame[]; sf?: SheetFrame[]; spages?: string[]; sw?: number; sh?: number;
-  meta?: { rotor?: [number, number, number, number]; wingtip?: [number, number, number]; muzzle?: [number, number, number]; walk?: [number, number] };
-}
-interface UnitSheet { j: SheetJson; tex: Texture[]; shadow: Texture[] | null }
-const UNIT_BASE = `${(import.meta as any).env?.BASE_URL ?? "/"}units/`;
-const sheets = new Map<string, UnitSheet>();
-const sheetLoading = new Set<string>();
-let bakedTypes: Set<string> | null = null;
-fetch(UNIT_BASE + "manifest.json").then((r) => (r.ok ? r.json() : { types: [] })).then((m) => { bakedTypes = new Set(m.types); }).catch(() => { bakedTypes = new Set(); });
-function sheetFor(type: string): UnitSheet | null {
-  const hit = sheets.get(type);
-  if (hit || !bakedTypes?.has(type) || sheetLoading.has(type)) return hit ?? null;
-  sheetLoading.add(type);
-  (async () => {
-    const j: SheetJson = await (await fetch(UNIT_BASE + type + ".json")).json();
-    const load = (names: string[]) => Promise.all(names.map((n) => Assets.load<Texture>({ src: UNIT_BASE + n, data: { autoGenerateMipmaps: true, scaleMode: "linear" } })));
-    const pages = await load(j.pages), spages = j.spages ? await load(j.spages) : null;
-    const mk = (f: SheetFrame, src: Texture[], W: number, H: number) => new Texture({ source: src[f.page].source, frame: new Rectangle(f.x, f.y, f.w, f.h), orig: new Rectangle(0, 0, W, H), trim: new Rectangle(f.tx, f.ty, f.w, f.h) });
-    sheets.set(type, { j, tex: j.f.map((f) => mk(f, pages, j.w, j.h)), shadow: spages && j.sf ? j.sf.map((f) => mk(f, spages, j.sw ?? j.w, j.sh ?? j.h)) : null });
-  })().catch((e) => console.warn("unit sheet", type, e));
-  return null;
-}
 const sheetDir = (sh: UnitSheet, u: { dx: number; dy: number }) => { const D = sh.j.dirs; return ((Math.round((Math.atan2(u.dy, u.dx) / TAU) * D) % D) + D) % D; };
-// project an art-space model point (forward x, lateral z, up y) at grid heading θ into holder-local px
-// (true 2:1 dimetric, the camera the sheets were baked with).
-function projModel(x: number, y: number, z: number, th: number, sc: number): { x: number; y: number } {
-  const X = x * Math.cos(th) - z * Math.sin(th), Z = x * Math.sin(th) + z * Math.cos(th);
-  return { x: ((X - Z) / Math.SQRT2) * sc, y: (0.35355 * (X + Z) - 0.86603 * y) * sc };
-}
 // helicopter rotor for baked gunships: dark composite blades + soft motion disc (spun by the ticker)
 function drawRotorBaked(g: Graphics, r: number) {
   g.circle(0, 0, r).fill({ color: 0x1a1d20, alpha: 0.16 });
@@ -2951,6 +2937,7 @@ new ResizeObserver(()=>{if(!dragId())renderSankey();}).observe(sankeyEl);
 let effectsInterrupted=false;
 connect();
 startFrames(time=>{
+  forgeView?.frame(time);
   try { ops.frame(time,!tactical.canvas.hidden); effectsInterrupted=false; }
   catch(e) { if(!effectsInterrupted)console.error("Overlay frame interrupted",e); effectsInterrupted=true; }
   if (!tactical.canvas.hidden) {
