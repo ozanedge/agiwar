@@ -8,7 +8,8 @@ import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
 import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, armyFor, unitCost, unitHpFactor, unitSpeedFactor, type ArmyMods } from "../../shared/doctrine.js";
-import { ARTIFACTS, ULTIMATES, ultimateKey, resolveSpawn } from "../../shared/ultimates.js";
+import { forgePlan, type ForgePlan } from "../../shared/armory.js";
+import { ARTIFACTS, ULTIMATES, ultimateKey } from "../../shared/ultimates.js";
 
 // ---- ARTIFACT DROPS + ULTIMATES ----
 const DROP_EVERY = Number(process.env.DROP_EVERY ?? 600); // ticks between artifact drops per player (~60s — rare)
@@ -406,7 +407,7 @@ export function applyBridges(g:GameState){
 }
 
 /** Spawn a unit (camp = doctrine) near base, or place a building (camp = null) at `pos`. */
-export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, type?: UnitType, pos?: { x: number; y: number }): void {
+export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, type?: UnitType, pos?: { x: number; y: number }, scale = 1): UnitState | undefined {
   if(g.units.length>=CAP && g.units.filter(u=>u.owner===owner).length>=CAP)return;
   // default to the owner faction's unit for this camp role (so omitting `type` is faction-correct)
   if (!type) { const f = g.players[owner]?.faction ?? "anthropic"; type = camp ? FACTION_ROLE_UNIT[f][camp as CampRole] : FACTION_ROLE_UNIT[f].aggressive; }
@@ -415,8 +416,8 @@ export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, 
   const mods = playerMods(g, owner);
   const hp = Math.round(UNIT_STATS[type].maxHp * UNIT_HP_MULT * playerBonus(g, owner).hp * unitHpFactor(type, mods));
   const want = pos ?? { x: Math.max(0, Math.min(GRID_W - 1, base.x + (-2 + (jitter % 5)) * GRID_SCALE)), y: Math.max(0, Math.min(GRID_H - 1, base.y + (owner === 0 ? -1 : 1) * (1 + (jitter % 3)) * GRID_SCALE)) };
-  const spot = freeSpotNear(g, type, 1, want.x, want.y); // never spawn on top of another unit
-  g.units.push({
+  const spot = freeSpotNear(g, type, scale, want.x, want.y); // never spawn on top of another unit
+  const spawned: UnitState = {
     id: g.nextUnitId++,
     owner,
     camp,
@@ -429,7 +430,9 @@ export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, 
     maxHp: hp,
     overrideUntil: 0,
     overrideLabel: "",
-  });
+  };
+  g.units.push(spawned);
+  return spawned;
 }
 
 // ---- ARTIFACT DROPS + ULTIMATES ----
@@ -464,7 +467,7 @@ function harvestDrops(g: GameState): void {
 /** Combine two harvested artifact types into an active ultimate (consumes one of each). */
 export function forgeUltimate(g: GameState, owner: number, a: number, b: number): boolean {
   const p = g.players[owner];
-  if (!p || a < 0 || b < 0 || a >= ARTIFACTS.length || b >= ARTIFACTS.length) return false;
+  if (!p || !Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= ARTIFACTS.length || b >= ARTIFACTS.length) return false;
   if (a === b ? p.artifacts[a] < 2 : p.artifacts[a] < 1 || p.artifacts[b] < 1) return false;
   const ult = ULTIMATES[ultimateKey(a, b)];
   if (!ult) return false;
@@ -482,19 +485,26 @@ function densestEnemyCluster(g: GameState, owner: number, radius: number): { x: 
   return { x: best.x, y: best.y };
 }
 
-/** Spawn elite ultimate units (stat-multiplied existing types) near the owner's base. */
-function spawnElite(g: GameState, owner: number, eff: Extract<import("../../shared/ultimates.js").UltEffect, { kind: "spawn" }>): void {
+/** Mobile waves deploy at HQ. Citadel fortifies its most advanced supplied position. */
+function spawnElite(g: GameState, owner: number, id: string, plan: ForgePlan) {
   const base = g.bases[owner], dir = owner === 0 ? -1 : 1;
-  const {unit, count, scale} = resolveSpawn(eff, g.players[owner].faction);
+  const {unit, count, scale} = plan;
+  const building = UNIT_STATS[unit].building;
   for (let i = 0; i < count; i++) {
-    const x = Math.max(0, Math.min(GRID_W - 1, base.x + (i - count / 2) * 2 * GRID_SCALE));
-    const y = Math.max(0, Math.min(GRID_H - 1, base.y + dir * 4 * GRID_SCALE));
-    if(g.units.filter(u=>u.owner===owner).length>=CAP)break;
-    spawnUnit(g, owner, "aggressive", unit, { x, y });
-    const u = g.units[g.units.length - 1];
-    u.maxHp = Math.round(u.maxHp * eff.hpMult); u.hp = u.maxHp;
-    u.dmgMult = eff.dmgMult; u.slowMult = eff.slowMult; u.scale = scale;
-    if (eff.regen) u.regen = eff.regen;
+    const pos = building ? freeTurretSlot(g, owner, true) : {
+      x: base.x + (i - (count-1)/2) * 2 * GRID_SCALE,
+      y: base.y + dir * 4 * GRID_SCALE,
+    };
+    if (!pos) break;
+    const u = spawnUnit(g, owner, building ? null : "aggressive", unit, pos, scale);
+    if (!u) break; // at capacity, never modify the last unit on the map
+    u.hp = u.maxHp = Math.round(u.maxHp * plan.hpMult);
+    u.dmgMult = plan.dmgMult;
+    u.slowMult = plan.slowMult;
+    u.scale = scale;
+    u.forgeId = id;
+    if (plan.regen) u.regen = plan.regen;
+    if (building || !i) g.ufx.push({kind:"spawn", x:u.x, y:u.y, owner});
   }
 }
 
@@ -507,7 +517,12 @@ function fireUltimates(g: GameState): void {
       if (!ult) continue;
       act.nextFire = g.tick + Math.round(ult.intervalSec * TICK_HZ);
       const eff = ult.effect;
-      if (eff.kind === "spawn") { spawnElite(g, pi, eff); g.ufx.push({ kind: ult.fx, x: g.bases[pi].x, y: g.bases[pi].y, owner: pi }); continue; }
+      if (eff.kind === "spawn") {
+        const player = g.players[pi];
+        const plan = forgePlan(act.id, player.armyDoctrine, player.faction);
+        if (plan) spawnElite(g, pi, act.id, plan);
+        continue;
+      }
       if (eff.kind === "heal") {
         for (const u of g.units) if (u.owner === pi && u.hp > 0) u.hp = Math.min(u.maxHp, u.hp + eff.amount);
         for (const e of g.units) if (e.owner !== pi && e.hp > 0 && g.units.some((u) => u.owner === pi && cheb(u.x, u.y, e.x, e.y) <= eff.radius)) e.hp -= eff.aoeDamage;
@@ -1292,13 +1307,17 @@ export function step(g: GameState, researched?: (owner: number, kind: OutpostBon
 }
 
 /** Next open turret-ring slot around any of a player's anchors (base + owned outposts). */
-function freeTurretSlot(g: GameState, owner: number): { x: number; y: number } | null {
-  const anchors = [{ x: g.bases[owner].x, y: g.bases[owner].y }, ...g.outposts.filter((a) => a.owner === owner && a.linked)];
+function freeTurretSlot(g: GameState, owner: number, forward = false): { x: number; y: number } | null {
+  const posts = g.outposts.filter(a => a.owner === owner && a.linked && a.hp > 0);
+  const enemy = g.bases[1-owner];
+  if (forward) posts.sort((a,b) => Math.hypot(a.x-enemy.x,a.y-enemy.y) - Math.hypot(b.x-enemy.x,b.y-enemy.y));
+  const anchors = forward ? [...posts,g.bases[owner]] : [g.bases[owner],...posts];
   for (const anchor of anchors) {
     for (const R of [5 * GRID_SCALE, 8 * GRID_SCALE]) {
       const n = Math.round(R * 1.4);
+      const start = forward ? Math.atan2(enemy.y-anchor.y,enemy.x-anchor.x) : owner * 0.4;
       for (let i = 0; i < n; i++) {
-        const ang = (i / n) * Math.PI * 2 + owner * 0.4;
+        const ang = (i / n) * Math.PI * 2 + start;
         const x = Math.round(anchor.x + Math.cos(ang) * R);
         const y = Math.round(anchor.y + Math.sin(ang) * R);
         if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) continue;
@@ -1316,7 +1335,7 @@ function pub(u: UnitState): UnitState {
   return {
     id: u.id, owner: u.owner, camp: u.camp, unit: u.unit, dx: u.dx, dy: u.dy, x: u.x, y: u.y,
     hp: u.hp, maxHp: u.maxHp, overrideUntil: u.overrideUntil, overrideLabel: u.overrideLabel,
-    isolated:u.isolated, scale: u.scale, disabledUntil: u.disabledUntil, repairing: u.repairing, // elites render bigger; frozen units show a stasis tint; aircraft show a repair cue
+    isolated:u.isolated, forgeId:u.forgeId, scale: u.scale, disabledUntil: u.disabledUntil, repairing: u.repairing, // elites render bigger; frozen units show a stasis tint; aircraft show a repair cue
   };
 }
 

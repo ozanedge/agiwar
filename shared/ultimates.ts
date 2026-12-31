@@ -39,7 +39,8 @@ export function tankScale(unit: UnitType) {
   return Object.hasOwn(armorScale,unit) ? armorScale[unit as keyof typeof armorScale] : undefined;
 }
 
-// Match the preview, active ultimate label and actual battlefield deployment.
+// Equipment-only fallback for matches created before army selection.
+// For a current match, resolve the pair and army together with forgePlan.
 export function resolveSpawn(effect: Extract<UltEffect, {kind:"spawn"}>, faction: Faction) {
   const unit = ultUnitFor(effect.unit, faction);
   const heavy = unit === "nod_dronewing"; // One Heavy Gunship replaces the drone swarm.

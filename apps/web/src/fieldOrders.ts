@@ -1,3 +1,4 @@
+import {forgePlan} from "../../../shared/armory";
 import {unitCost} from "../../../shared/doctrine";
 import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, controlsBridge, dist, flank, type Point} from "../../../shared/front";
 import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, roleName} from "../../../shared/units";
@@ -94,7 +95,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const u=s.units.find(u=>u.id===t.id);
       if(!u)return null;
       point={x:u.x,y:u.y};lift=flightHeight(u.unit);
-      title=UNIT_STATS[u.unit].label;tone=side(u.owner);
+      const forged=u.forgeId ? forgePlan(u.forgeId,s.armies?.[u.owner],s.factions?.[u.owner] ?? s.faction) : undefined;
+      title=forged?.name ?? UNIT_STATS[u.unit].label;tone=side(u.owner);
       status=tone+" · "+Math.ceil(u.hp)+" / "+u.maxHp+" HP · "+roleName(u.unit);
       const selected=pinned===u.id;
       rows.push({label:selected?"Unpin unit":"Inspect unit",icon:"inspect",action:{type:"inspect",id:selected?null:u.id}});

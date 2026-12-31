@@ -11,6 +11,21 @@ Pick a card to deploy in solo or multiplayer. The 15-second countdown defaults t
 | Ironclad | Vehicles | Ground vehicles have 25% more HP. The attack camp trains tanks from the start. |
 | Citadel | Buildings | Start with two turrets. HQ and turrets have 25% more HP. Manual and automatic turret builds cost 25% less. |
 
+## Forge ultimates
+
+Each army has 15 artifact combinations. The order of two artifacts doesn't matter. Select one to see the possible results on the other cards, then select a second to inspect the wave. Only **Forge** spends artifacts. Each pair deploys immediately and repeats every 60 seconds while there is room under the unit cap.
+
+| Army | What the forge deploys | Two Ironcores | Two Sparkcells |
+| --- | --- | --- | --- |
+| Kestrel | Aircraft | Heavy Gunship | 2 Interceptors |
+| Ember | Infantry squads | 5 Shield Guard | 3 Sun Lancers |
+| Ironclad | Ground vehicles | Mammoth Tank | 2 light tanks in a Blitz Column |
+| Citadel | Stationary defenses | Twin Bunkers | 2 arc towers in a Tesla Rampart |
+
+Citadel builds at the connected outpost closest to the enemy HQ. If the site is full or cut off, the next wave tries another connected outpost, then your HQ. Existing towers stay in place. The other armies deploy at HQ.
+
+Resuming an army battle keeps deployed units and cooldowns. The next wave uses your army's recipes. Battles from before army selection keep their original recipes.
+
 ## River campaign
 
 Destroy the enemy HQ to win. You lose if your HQ falls or you surrender. If both are destroyed on the same tick, the match ends in a draw. Territory and supply affect the fighting, and there is no score limit or timer. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
