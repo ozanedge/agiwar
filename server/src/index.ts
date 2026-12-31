@@ -1,5 +1,5 @@
 import {CAP,leaders,tacticalWords} from "../../shared/front.js";
-import {demolish,intel,issue,link,review,strike} from "./campaign.js";
+import {demolish,fireSupport,intel,issue,link,review,strike} from "./campaign.js";
 // One isolated simulation per game. Friends apply the same ordered inputs at the same ticks.
 import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
@@ -319,6 +319,13 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     sendOwnCamps(ws,g,player);
     if(!cmd.order?.manual)issue(g,player,visible());
     else cmd.nextReview=g.tick;
+    return;
+  }
+  if(msg.type==="fireSupport"){
+    const {x,y}=msg;
+    if(!room.started || !Number.isInteger(x) || !Number.isInteger(y) || x<0 || x>=GRID_W || y<0 || y>=GRID_H)return;
+    const error=fireSupport(g,player,visible(),msg);
+    if(error)send(ws,{type:"notice",level:"error",text:error});
     return;
   }
   if(msg.type==="front"){

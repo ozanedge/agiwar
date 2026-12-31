@@ -77,6 +77,7 @@ export interface Shot {
   ax: number; ay: number; // attacker cell
   bx: number; by: number; // target cell at fire time
   hit: boolean; // did it connect (passed the accuracy roll)?
+  splash?: number; // ground blast radius in cells
   kind: UnitType; // shooter type → projectile look
   owner: number; // shooter's player index → tracer color
   scale?: number; // shooter render scale (elites) → muzzle offset & projectile size track the art
@@ -256,6 +257,7 @@ export interface FieldGeneralDecision {
 /** client -> server commands. Deliberately sparse — this is a low-APM game. */
 export type ClientMsg =
   | { type: "surrender" }
+  | ({type:"fireSupport"} & import("./fireSupport").Aim)
   | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"|"defendHQ"|"attackHQ"|"cancelRally"; index:number}
   | {type:"commander"; name:import("./front").Leader}
   | { type: "command"; text: string } // ONE order broadcast to the whole staff; each commander applies the part relevant to its role

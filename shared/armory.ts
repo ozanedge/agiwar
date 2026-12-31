@@ -2,6 +2,12 @@ import { armyFor, type Army } from "./doctrine.js";
 import { UNIT_STATS, type Faction, type UnitType } from "./units.js";
 import { resolveSpawn, tankScale, ULTIMATES } from "./ultimates.js";
 
+// Only forged loadouts get area fire. Ordinary trained flamethrowers keep
+// their single-target attack and air intercepts never explode on the ground.
+export const FORGE_SPLASH: Partial<Record<UnitType,number>> = {
+  wraith:16, nod_wraith:16, nod_flamer:8, siege:22, nod_siege:18, siegeTower:24
+};
+
 export interface ForgePlan {
   name: string;
   unit: UnitType;

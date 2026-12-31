@@ -22,7 +22,7 @@ import { leaveBattle } from "./leaveBattle";
 import { showArmyPicker } from "./armyPicker";
 import { armyFor, modsFor, unitCost, unitSpeedFactor } from "../../../shared/doctrine.js";
 import { heightAt, elevationAt, highGroundBonus } from "../../../shared/terrain.js";
-import { forgePlan, waveName } from "../../../shared/armory";
+import { FORGE_SPLASH, forgePlan, waveName } from "../../../shared/armory";
 import { insignia } from "./armyArt";
 import { ARTIFACTS, ULTIMATES, ultimateFor, type Ultimate } from "../../../shared/ultimates.js";
 import { beamEnvelope, lightLevel, lowFlash, setupLighting } from "./lighting";
@@ -649,6 +649,7 @@ function drawUfx(s: StateMsg, now: number) {
 function sendCmd(cmd: unknown) { engine?.postMessage(cmd); }
 
 interface Proj {
+  splash?:number;
   downed?: {death: StateMsg["deaths"][number]; view?: UnitView};
   w: Weapon; wc: WClass; ax: number; ay: number; bx: number; by: number; t0: number; travel: number; hit: boolean; seed: number;
   ox: number; oy: number; mox: number; moy: number; baked: boolean; sc: number; air: number; arc: number; tid?: number; homing?: boolean;
@@ -812,6 +813,7 @@ function spawnShots(s: StateMsg) {
       const round: Proj = {
         w, wc, ax: sh.ax, ay: sh.ay, bx: sh.bx, by: sh.by, t0: now + b * w.gap, travel: travel * (1 + (b ? Math.random() * 0.08 : 0)), hit: sh.hit, seed: Math.random() * TAU,
         ox: Math.cos(a) * r, oy: Math.sin(a) * r * 0.6, mox, moy, baked: !!bm, sc, air, arc: lob, tid: sh.tid,
+        splash:b===0?sh.splash:undefined,
         homing: !air && wc === "missile" && sh.hit && sh.tid != null,
       };
       projectiles.push(round);
@@ -835,6 +837,7 @@ function impact(p: Proj, x: number, y: number) {
   }
   if (p.air && !p.hit) return; // missed shots pass overhead
   const w = p.w, air = p.hit && p.air > 0;
+  if (p.splash) fx.ring(x,y,6.36*p.splash,0xffb26d,480,lowFlash?.13:.34);
   if (w.boom > 0) {
     if(!air&&w.boom>.6){
       riverFlash(fx,x,y,p.bx,p.by,w.boom*p.sc);
@@ -878,7 +881,7 @@ function stepProjectile(s: StateMsg, p: Proj, now: number, unitById: Map<number,
     p.hx! += Math.cos(p.mh!) * spd; p.hy! += Math.sin(p.mh!) * spd;
     drawRocketHead(p, p.hx!, p.hy!, p.mh!, now);
     if (Math.hypot(tgt.x - p.hx!, tgt.y - p.hy!) <= 6 || el > 2600) {
-      fx.explosion(tgt.x, tgt.y + (p.air || 0), w.boom * p.sc, { air: p.air > 0, z: p.air });
+      impact(p,tgt.x,tgt.y);
       return true;
     }
     return false;
@@ -2513,7 +2516,7 @@ const hex = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
 
 function updateReadout() {
   const u = pinned ?? hovered; // pinned (clicked) takes precedence and persists
-  if (!u || !latestState) { readoutEl.innerHTML = `<span class="sub">Click to inspect · Right-click for orders</span>`; return; }
+  if (!u || !latestState) { readoutEl.innerHTML = `<span class="sub">Click to inspect · Right-click for orders & fire support</span>`; return; }
   const s = latestState, st = UNIT_STATS[u.unit];
   const mine = u.owner === s.you;
   const armyId = s.armies?.[u.owner] ?? (mine ? s.armyDoctrine : undefined);
@@ -2571,6 +2574,7 @@ function updateReadout() {
     `<div class="uc-doctrine">${doctrine}</div>` +
     `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${Math.ceil(u.hp)} / ${u.maxHp} HP</span></div>` +
     `<div class="uc-role">${roleName(u.unit)}<span>${chassis}</span></div>` +
+    (u.forgeId && FORGE_SPLASH[u.unit] ? `<div class="sub">Ground splash · ${FORGE_SPLASH[u.unit]} cell radius</div>` : "") +
     (st.dmg ? `<div class="uc-matchups">${matchups}</div>` : "") +
     `<div class="uc-stats">` +
     stat("Base hit", st.airOnly ? "Lethal" : st.dmg ? String(effDmg) : "—", st.dmg && !st.airOnly && b.damage > 1 ? `+${pct(b.damage)}%` : "") +
@@ -2884,6 +2888,7 @@ const menu=fieldMenu(stage,app.canvas,{
     ?fieldOrders(latestState,target,pinned?.id,ops.raidPending())
     :null,
   stopPan:()=>{dragging=false;ops.manual();},
+  aim:ops.aim,
   run:({action})=>{
     const s=latestState;
     if(!s)return;

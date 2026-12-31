@@ -1,4 +1,4 @@
-import {beamCore,beamEnvelope,lightLevel} from "./lighting";
+import {beamCore,beamEnvelope,lightLevel,lowFlash} from "./lighting";
 import {burst,round} from "./ordnance";
 import {flightHeight,weaponOf,WEAPONS,duration} from "./weapons";
 import type {StateMsg} from "../../../shared/types";
@@ -83,7 +83,7 @@ export function tacticalMap(stage: HTMLElement) {
       const kind=weaponOf(p.kind),w=WEAPONS[kind];
       const cells=Math.max(Math.abs(p.bx-p.ax),Math.abs(p.by-p.ay));
       const age=time-start,life=duration(w,cells),t=(age-life)/1000;
-      if(t>(w.boom?.94:.13)){flights.splice(i,1);continue;}
+      if(t>(w.boom?.94:p.splash?.48:.13)){flights.splice(i,1);continue;}
       const lift=flightHeight(p.airTarget);
       const ax=x(p.ax,p.ay),ay=y(p.ax,p.ay)-flightHeight(p.kind);
       const bx=x(p.bx,p.by),by=y(p.bx,p.by)-lift-(lift&&!p.hit?35:0);
@@ -93,6 +93,12 @@ export function tacticalMap(stage: HTMLElement) {
       const scale=Math.max(.78,(p.scale??1));
       if(t>=0){
         if(lift&&!p.hit)continue;
+        if(p.splash&&t<.48){
+          const r=6.36*p.splash*(.2+.8*t/.48);
+          ctx.save();ctx.strokeStyle="#ffb26d";ctx.lineWidth=2;
+          ctx.globalAlpha=(lowFlash?.14:.36)*(1-t/.48);
+          ctx.beginPath();ctx.ellipse(bx,by,r,r*.5,0,0,Math.PI*2);ctx.stroke();ctx.restore();
+        }
         if(w.boom)burst(ctx,bx,by,10*scale*w.boom,t,ax+by,lift>0);
         else if(!w.beam)round(ctx,bx-3,by+2,bx,by,1,0,.6,"shot",false);
       }else if(w.beam){

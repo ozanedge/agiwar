@@ -94,3 +94,5 @@ body #doctrine{position:fixed;z-index:76;background:radial-gradient(ellipse at c
 #app .orders .ordhd{display:flex;align-items:center;justify-content:space-between;gap:6px}
 #draft-order{font-size:13px;color:#b5fff0;padding:3px 8px;line-height:1.2}
 #stage #dispatch:hover,#stage #scope:hover{border-color:var(--accent)}
+#stage #dispatch.incoming{border-left-color:#ff8574;background:#230f13ed}
+#stage #dispatch.incoming b{color:#ff9481}

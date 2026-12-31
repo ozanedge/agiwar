@@ -1,5 +1,7 @@
 import {flightHeight} from "./weapons";
 import {lowFlash} from "./lighting";
+import {drawSalvo,drawZone} from "./supportFx";
+import {WEAPONS,type Aim} from "../../../shared/fireSupport";
 import {atmosphere} from "./atmosphere";
 import {burst,round} from "./ordnance";
 import {drawRaid,preloadBomber,altitude} from "./airraid";
@@ -49,9 +51,9 @@ export function warFX(stage:HTMLElement){
   stage.appendChild(canvas);
   const c=canvas.getContext("2d")!;
   let last=-Infinity;
-  function draw(ms:number,s:StateMsg,left:number,top:number,z:number,marks:Mark[],tactical:boolean,subtick:number){
+  function draw(ms:number,s:StateMsg,left:number,top:number,z:number,marks:Mark[],tactical:boolean,subtick:number,aim?:Aim){
     // Track active flights at display cadence. Skip idle redraws on the map.
-    if(ms-last<32&&!s.front.flights.length&&!marks.some(a=>(tactical||!a.tacticalOnly)&&s.tick>=a.tick&&s.tick-a.tick<30))return;
+    if(ms-last<32&&!s.front.flights.length&&!s.front.salvos?.length&&!marks.some(a=>(tactical||!a.tacticalOnly)&&s.tick>=a.tick&&s.tick-a.tick<30))return;
     last=ms;
     const w=stage.clientWidth,h=stage.clientHeight;
     if(!w||!h)return;
@@ -136,6 +138,14 @@ export function warFX(stage:HTMLElement){
       round(c,ax,ay,bx,by,k,90*z,Math.max(.84,1.45*z),"shot");
       if(!lowFlash&&k<.09)bloom(ax,ay,27*z,"#ffb35961");
     }
+    for(const salvo of s.front.salvos??[]){
+      // Skip smoke and particles outside the viewport. Include the steep
+      // approach path of the siege missile as well as the whole blast zone.
+      const [x,y]=project(salvo);
+      if(x< -580*z||x>w+580*z||y< -400*z||y>h+750*z)continue;
+      drawSalvo(c,salvo,project,z,s.tick+subtick,s.you);
+    }
+    if(aim)drawZone(c,aim,project,gold,WEAPONS[aim.weapon].name.toUpperCase()+" · "+WEAPONS[aim.weapon].radius+" CELLS");
     c.restore();
   }
   return draw;
