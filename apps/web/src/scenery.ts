@@ -1,4 +1,6 @@
-import {Container,Graphics,Sprite,Text,Texture,TilingSprite} from "pixi.js";
+import {Container,Graphics,GraphicsPath,Sprite,Text,Texture,TilingSprite} from "pixi.js";
+import {ARMIES,armyFor} from "../../../shared/doctrine";
+import {insignia} from "./armyArt";
 import type {StateMsg} from "../../../shared/types";
 import {BRIDGES,RIVER,facilities} from "../../../shared/front";
 import {bridgeSurface} from "./crossing";
@@ -47,6 +49,7 @@ export function riverDecks(photo:HTMLImageElement|null){
 type Structure=StateMsg["outposts"][number]|StateMsg["bases"][number];
 export function monuments(sheet:HTMLImageElement|null) {
   if(!sheet)return null;
+  const emblems=new Map(ARMIES.map(a=>[a.id,new GraphicsPath(insignia[a.id],true)]));
   const frames=[0,1,2,3,4].map(id=>{
     const c=surface(320,320);
     paintSprite(c,sheet,id,160,320*.88,320);
@@ -95,10 +98,21 @@ export function monuments(sheet:HTMLImageElement|null) {
     }else{
       for(let i=0;i<14;i++)face.rect(38*Math.cos(i*23),Math.sin(i*11)*15,8,4).fill(i%2?0x453c34:0x292b2c);
     }
+    const army=post ? undefined : armyFor(s.armies?.[a.owner]);
+    if(army && !collapse){
+      // A pennant on the right tower carries the same insignia as the army card.
+      const flag=new Graphics();
+      flag.rect(-2,-3,2,54).fill(0x93a4aa);
+      flag.poly([0,0,38,0,38,28,19,35,0,28]).fill(0x07141d).stroke({color:army.color,width:1.5});
+      flag.rect(0,0,38,3).fill(army.color);
+      flag.context.translate(3,6).path(emblems.get(army.id)!).fill(army.color);
+      flag.position.set(43,-126);
+      root.addChild(flag);
+    }
     root.addChild(face);
     const label=post?post.bonus.label+(ruinAge>=0?" · "+Math.ceil((post.ruinedUntil-s.tick)/10)+"s":
       post.capProgress?" · "+Math.floor(post.capProgress*100)+"%":neutral||post.linked?"":" · CUT"):ally?"YOUR HQ":"ENEMY HQ";
-    const name=new Text({text:label,style:{fontSize:13,fontWeight:"600",fontFamily:"system-ui",fill:color,stroke:{color:0x081012,width:3}}});
+    const name=new Text({text:army ? label+" · "+army.name.toUpperCase() : label,style:{fontSize:13,fontWeight:"600",fontFamily:"system-ui",fill:color,stroke:{color:0x081012,width:3}}});
     name.anchor.set(.5,1);name.y=mast-(post?.capProgress?33:11);
     name.scale.set(Math.min(1.72,Math.max(.55,1/zoom)));
     root.addChild(name);

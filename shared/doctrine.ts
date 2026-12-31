@@ -1,8 +1,7 @@
-// Army doctrines: a once-per-match BUILD IDENTITY the player picks. Each applies a small set of
-// army-wide multipliers the sim reads (cost / hp / damage / speed / income / vision / high-ground /
-// turret stats). They reshape what's *optimal* without adding micro — pick one, then commit to it.
-// Pure data + helpers (no imports) so the server and client can both consume it.
+import { targetClass, UNIT_STATS, type UnitType, type Faction, type CampRole } from "./units.js";
 
+// Army choice sets the roster, opening force, production plan and lasting bonuses together.
+// The four camp doctrines (attack, recon, defense and builder) still govern orders in battle.
 export interface ArmyMods {
   costMult: number; // unit train cost
   hpMult: number; // spawned unit hp
@@ -14,17 +13,19 @@ export interface ArmyMods {
   turretCostMult: number;
   turretHpMult: number;
   turretDmgMult: number;
+  infantryCostMult: number;
+  infantrySpeedMult: number;
+  vehicleHpMult: number;
+  hqHpMult: number;
 }
 
 export const DEFAULT_MODS: ArmyMods = {
   costMult: 1, hpMult: 1, dmgMult: 1, speedMult: 1, incomeMult: 1,
+  infantryCostMult: 1, infantrySpeedMult: 1, vehicleHpMult: 1, hqHpMult: 1,
   visionMult: 1, highGroundMult: 1, turretCostMult: 1, turretHpMult: 1, turretDmgMult: 1,
 };
 
-// Initial budget allocation a doctrine sets when chosen (% of income per camp + turret ring). The
-// remainder up to 100 banks as savings (for upgrades). Aligns the opening economy with the strategy
-// so e.g. Bastion starts pouring into turrets and Vanguard into the attack camp — the player can still
-// retune the Sankey live afterward. Camp keys match the four camp ids (DoctrineId).
+// The balance after camp and turret allocations goes to savings.
 export interface ArmyBudget {
   aggressive: number; // Attack camp
   recon: number; // Intel camp
@@ -34,47 +35,86 @@ export interface ArmyBudget {
 }
 export const DEFAULT_BUDGET: ArmyBudget = { aggressive: 30, recon: 12, defensive: 15, builder: 10, turret: 10 }; // → 23% savings
 
-export interface ArmyDoctrine {
-  id: string;
-  label: string;
-  hint: string; // 2-4 word punchy summary for the picker chip
-  blurb: string;
+export interface Army {
+  id: "kestrel" | "ember" | "ironclad" | "citadel";
+  name: string;
+  specialty: "Air" | "Infantry" | "Vehicles" | "Buildings";
+  perk: string;
+  color: string;
+  roster: Faction;
+  budget: ArmyBudget;
   mods: Partial<ArmyMods>;
-  budget?: ArmyBudget; // opening Sankey allocation; falls back to DEFAULT_BUDGET (Combined Arms)
+  opening: [CampRole, UnitType][];
+  attackMix: Partial<Record<UnitType, number>>;
+  support?: {unit: UnitType; seconds: number};
 }
 
-export const ARMY_DOCTRINES: ArmyDoctrine[] = [
-  { id: "balanced", label: "Combined Arms", hint: "Flexible · Forgiving",
-    blurb: "No specialization. A steady, adaptable force with no glaring weakness.", mods: {},
-    budget: { aggressive: 30, recon: 12, defensive: 15, builder: 10, turret: 10 } }, // even spread, healthy savings
-  { id: "vanguard", label: "Vanguard", hint: "Fast · Cheap · Fragile",
-    blurb: "Blitz doctrine. Cheaper, faster units with less armor — overwhelm them before they're ready.",
-    mods: { speedMult: 0.72, hpMult: 0.85, costMult: 0.88 },
-    budget: { aggressive: 58, recon: 12, defensive: 4, builder: 6, turret: 2 } }, // dump it all into the attack camp
-  { id: "bastion", label: "Bastion", hint: "Turtle · Turrets",
-    blurb: "Siege doctrine. Cheap, tough, hard-hitting turrets and durable troops — fortify and grind.",
-    mods: { turretCostMult: 0.55, turretHpMult: 1.6, turretDmgMult: 1.45, hpMult: 1.12, speedMult: 1.12 },
-    budget: { aggressive: 14, recon: 8, defensive: 28, builder: 5, turret: 32 } }, // fortify: turrets + defense
-  { id: "phantom", label: "Phantom", hint: "Recon · Raid",
-    blurb: "Guerrilla doctrine. Far-seeing and hard-hitting but lightly armored — see first, strike, fade.",
-    mods: { visionMult: 1.45, dmgMult: 1.18, hpMult: 0.9 },
-    budget: { aggressive: 30, recon: 30, defensive: 6, builder: 12, turret: 4 } }, // eyes everywhere + raid force
-  { id: "highland", label: "Highland", hint: "Own the heights",
-    blurb: "Mountain doctrine. A devastating high-ground bonus and sturdier troops — hold the ridges.",
-    mods: { highGroundMult: 2.4, hpMult: 1.06 },
-    budget: { aggressive: 26, recon: 14, defensive: 30, builder: 6, turret: 12 } }, // dig into defensible ground
-  { id: "industry", label: "Industry", hint: "Eco · Tech",
-    blurb: "Economist doctrine. Surging income to out-produce and out-tech the enemy over time.",
-    mods: { incomeMult: 1.4 },
-    budget: { aggressive: 18, recon: 8, defensive: 10, builder: 18, turret: 4 } }, // → 42% savings: bank for upgrades + grab outposts
+export const ARMIES: readonly Army[] = [
+  {
+    id:"kestrel", name:"Kestrel", specialty:"Air", color:"#78ceff", roster:"anthropic",
+    perk:"Start with a gunship. Get another free every 90 seconds.",
+    budget:{aggressive:32,recon:13,defensive:13,builder:13,turret:8}, mods:{},
+    opening:[["aggressive","gunship"],["aggressive","gunner"],["aggressive","rocket"],["recon","drone"],["defensive","tank"]],
+    attackMix:{gunner:70,rocket:30}, support:{unit:"gunship",seconds:90},
+  },
+  {
+    id:"ember", name:"Ember", specialty:"Infantry", color:"#ff9871", roster:"openai",
+    perk:"Infantry cost 20% less and move 15% faster.",
+    budget:{aggressive:44,recon:8,defensive:10,builder:11,turret:6},
+    mods:{infantryCostMult:.8,infantrySpeedMult:1.15},
+    opening:[["aggressive","nod_flamer"],["aggressive","nod_flamer"],["aggressive","nod_flamer"],["aggressive","nod_rocket"],["aggressive","nod_rocket"],["recon","nod_bike"],["defensive","nod_lighttank"]],
+    attackMix:{nod_flamer:70,nod_rocket:30},
+  },
+  {
+    id:"ironclad", name:"Ironclad", specialty:"Vehicles", color:"#f6cc72", roster:"anthropic",
+    perk:"Ground vehicles have 25% more HP. Tanks lead the attack.",
+    budget:{aggressive:36,recon:7,defensive:17,builder:12,turret:7}, mods:{vehicleHpMult:1.25},
+    opening:[["aggressive","tank"],["aggressive","gunner"],["aggressive","rocket"],["defensive","tank"],["builder","humvee"],["recon","drone"]],
+    attackMix:{gunner:40,rocket:25,tank:35},
+  },
+  {
+    id:"citadel", name:"Citadel", specialty:"Buildings", color:"#bcabff", roster:"openai",
+    perk:"HQ and turrets have 25% more HP. Turrets cost 25% less.",
+    budget:{aggressive:22,recon:8,defensive:18,builder:11,turret:20},
+    mods:{turretCostMult:.75,turretHpMult:1.25,hqHpMult:1.25},
+    opening:[["aggressive","nod_flamer"],["aggressive","nod_rocket"],["recon","nod_bike"],["defensive","nod_lighttank"],["builder","nod_buggy"]],
+    attackMix:{nod_flamer:60,nod_rocket:40},
+  },
 ];
+export const DEFAULT_ARMY = ARMIES.find(a=>a.id==="ironclad")!;
+export const armyFor = (id?: string | null) => ARMIES.find(a=>a.id===id);
 
-export function modsFor(id: string | null | undefined): ArmyMods {
-  const d = ARMY_DOCTRINES.find((x) => x.id === id);
-  return d ? { ...DEFAULT_MODS, ...d.mods } : DEFAULT_MODS;
+// Retain the original modifiers for saved matches and previously logged commands.
+// Legacy builds are never presented by the army picker.
+const legacy = [
+  { id:"balanced", mods:{}, budget:DEFAULT_BUDGET },
+  { id:"vanguard", mods:{speedMult:.72,hpMult:.85,costMult:.88},
+    budget:{aggressive:58,recon:12,defensive:4,builder:6,turret:2} },
+  { id:"bastion", mods:{turretCostMult:.55,turretHpMult:1.6,turretDmgMult:1.45,hpMult:1.12,speedMult:1.12},
+    budget:{aggressive:14,recon:8,defensive:28,builder:5,turret:32} },
+  { id:"phantom", mods:{visionMult:1.45,dmgMult:1.18,hpMult:.9},
+    budget:{aggressive:30,recon:30,defensive:6,builder:12,turret:4} },
+  { id:"highland", mods:{highGroundMult:2.4,hpMult:1.06},
+    budget:{aggressive:26,recon:14,defensive:30,builder:6,turret:12} },
+  { id:"industry", mods:{incomeMult:1.4},
+    budget:{aggressive:18,recon:8,defensive:10,builder:18,turret:4} },
+];
+export const legacyBuild = (id: string) => legacy.some(d=>d.id===id);
+const profiles = new Map([...ARMIES,...legacy].map(d=>[d.id,{budget:d.budget,mods:{...DEFAULT_MODS,...d.mods}}]));
+export const modsFor = (id?: string | null): ArmyMods => profiles.get(id ?? "")?.mods ?? DEFAULT_MODS;
+export const budgetFor = (id?: string | null): ArmyBudget => profiles.get(id ?? "")?.budget ?? DEFAULT_BUDGET;
+
+export function unitCost(unit: UnitType, army?: string) {
+  const stats=UNIT_STATS[unit], mods=modsFor(army);
+  const factor=stats.building ? mods.turretCostMult : mods.costMult * (targetClass(unit)==="infantry" ? mods.infantryCostMult : 1);
+  return Math.round(stats.cost * factor);
 }
 
-export function budgetFor(id: string | null | undefined): ArmyBudget {
-  const d = ARMY_DOCTRINES.find((x) => x.id === id);
-  return d?.budget ?? DEFAULT_BUDGET;
+export function unitHpFactor(unit: UnitType, mods: ArmyMods) {
+  if (UNIT_STATS[unit].building) return mods.turretHpMult;
+  return mods.hpMult * (targetClass(unit)==="armor" ? mods.vehicleHpMult : 1);
+}
+
+export function unitSpeedFactor(unit: UnitType, mods: ArmyMods) {
+  return (targetClass(unit)==="infantry" ? mods.infantrySpeedMult : 1) / mods.speedMult;
 }

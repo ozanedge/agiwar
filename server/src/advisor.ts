@@ -2,7 +2,7 @@ import { gameClock } from "./time";
 import { askJSON, bedrockEnabled } from "./bedrock.js";
 import { INVESTMENTS, UNIT_STATS, type Faction, trainableFor } from "../../shared/units.js";
 import { stubAdvise } from "../../shared/spec.js";
-import { budgetFor } from "../../shared/doctrine.js";
+import { armyFor, budgetFor } from "../../shared/doctrine.js";
 import { GameState, INCOME_PER_TICK, playerBonus, DEFAULT_ADVISOR_PROMPT } from "./sim.js";
 
 // the chosen army doctrine's opening allocation, mapped to the advisor's camp keys — the economy's
@@ -48,7 +48,7 @@ function summarize(g: GameState, player: number): Summary {
   const mixStr = (id: string) => { const m = p.camps.find((c) => c.id === id)!.production.mix; const parts = TR.filter((u) => m[u]).map((u) => `${u}${m[u]}`); return parts.length ? parts.join("/") : "—"; };
   const roster = TR.map((u) => `${u} (${UNIT_STATS[u].label}: ${UNIT_STATS[u].blurb})`).join(", ");
   const text =
-    `Faction: ${p.faction === "openai" ? "OpenAI" : "Anthropic"}. Trainable units: ${roster}. ` +
+    `Army: ${armyFor(p.armyDoctrine)?.name ?? p.armyDoctrine}. ${armyFor(p.armyDoctrine)?.perk ?? ""} Trainable units: ${roster}. ` +
     `Banked resources: ${Math.floor(p.resources)}. Income ~${incomeS}/s. Army: ${own.length} units (${comp}). ` +
     `Home base hp: ${baseHp}%. Outposts held: ${arts} (${neutralArts} unclaimed on map). ` +
     `Current budgets: ${budgets}. Current camp production — attack:${mixStr("aggressive")} intel:${mixStr("recon")} defense:${mixStr("defensive")} builder:${mixStr("builder")}. Upgrades: ${inv}.`;

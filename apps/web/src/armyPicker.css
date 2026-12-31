@@ -1,0 +1,80 @@
+#doctrine {
+  position:fixed;inset:0;z-index:46;display:flex;padding:clamp(10px,3vw,34px);overflow:auto;
+  font:15px/1.4 system-ui,sans-serif;color:#eefafa;overscroll-behavior:contain
+}
+.army-panel {
+  width:min(1050px,100%);margin:auto;padding:clamp(16px,2.1vw,28px);
+  border-radius:18px;border:1px solid #7dadae73;
+  background:linear-gradient(115deg,#0c222bf7,#07161df7);
+  backdrop-filter:blur(15px);box-shadow:0 28px 88px #010913aa
+}
+.army-panel header {display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 22px}
+.army-panel h2 {margin:0;font:800 clamp(23px,2.8vw,33px)/1.13 system-ui,sans-serif;letter-spacing:-.035em;color:#e5fffa}
+.army-panel header p {margin:6px 0 0;color:#afc9cd}
+.army-countdown {display:grid;grid-template-columns:auto 48px;align-items:center;column-gap:11px;font-size:12px;text-align:right;color:#97b1b9}
+.army-countdown span {white-space:nowrap}
+.army-countdown strong {display:block;font-size:14px;color:#e3f0f1}
+.army-countdown svg,.army-countdown b {grid-area:1/2;place-self:center}
+.army-countdown svg {width:100%;fill:none;stroke:#214548;stroke-width:3;transform:rotate(-90deg)}
+.army-countdown .army-ring {stroke:#5de8cb;stroke-dasharray:100;stroke-linecap:round}
+.army-countdown b {font:700 16px ui-monospace,monospace;color:#e3fffa}
+.army-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(10px,1.1vw,16px)}
+#doctrine .army-card {
+  display:flex;flex-direction:column;padding:0;border-radius:12px;text-align:left;
+  min-width:0;overflow:hidden;box-shadow:0 4px 10px #02101555;
+  background:linear-gradient(0deg,color-mix(in srgb,var(--army) 7%,#081720),#06151e 58%);
+  border:1px solid color-mix(in srgb,var(--army) 44%,#0e1c25);font:inherit;
+  transition:border-color .15s,box-shadow .15s,transform .15s
+}
+#doctrine .army-card:is(:hover,:focus-visible) {
+  border-color:var(--army);box-shadow:0 0 0 1px var(--army),0 7px 26px color-mix(in srgb,var(--army) 14%,transparent);
+  outline:none;transform:translateY(-3px)
+}
+.army-card canvas {display:block;width:100%;height:auto;aspect-ratio:260/162;flex:none;background:linear-gradient(150deg,color-mix(in srgb,var(--army) 40%,#132337),#06151e)}
+.army-body {display:flex;flex-direction:column;padding:8px clamp(13px,1.3vw,19px) 19px;width:100%;gap:7px}
+.army-class {display:flex;gap:8px;align-items:center;font:700 12px/1.2 ui-monospace,monospace;letter-spacing:.13em;color:var(--army);text-transform:uppercase}
+.army-class svg {width:23px;height:17px;fill:currentColor}
+.army-body strong {font-weight:760;letter-spacing:-.025em;font-size:clamp(21px,2vw,26px);line-height:1.2;display:flex;align-items:center;justify-content:space-between;color:#f2fffd}
+.army-body strong svg {width:19px;fill:none;stroke:var(--army);stroke-width:1.8}
+.army-perk {color:#bfd1d7;font-size:clamp(14px,1.25vw,16px);line-height:1.42}
+@media(max-width:899px) {
+  .army-grid {grid-template-columns:1fr 1fr}
+  .army-panel {max-width:680px}
+  .army-panel header {margin-bottom:14px}
+  .army-card canvas {max-height:145px;object-fit:contain;background:#06151e}
+}
+@media(max-width:555px) {
+  #doctrine {padding:7px}
+  .army-panel {padding:11px;border-radius:12px}
+  .army-grid {gap:8px}
+  .army-panel header p {display:none}
+  .army-countdown {column-gap:6px;grid-template-columns:auto 36px;font-size:10px}
+  .army-countdown strong {font-size:12px}
+  .army-panel h2 {font-size:21px}
+  .army-body {padding:6px 9px 12px;gap:5px}
+  .army-class {font-size:10px;gap:6px}
+  .army-class svg {width:18px;height:14px}
+  .army-body strong {font-size:19px}
+  .army-perk {font-size:13px;line-height:1.36}
+}
+@media(max-height:560px) and (min-width:556px) {
+  .army-panel {max-width:820px;padding:12px}
+  .army-panel header {margin-bottom:9px}
+  .army-panel header p {display:none}
+  #doctrine {padding:7px}
+  #doctrine .army-card {flex-direction:row;align-items:center}
+  .army-grid {grid-template-columns:1fr 1fr}
+  .army-card canvas {width:37%}
+  .army-body {padding:10px;gap:4px}
+  .army-body strong {font-size:19px}
+  .army-perk {font-size:13px;line-height:1.32}
+}
+@media(prefers-reduced-motion:reduce) {
+  #doctrine .army-card:is(:hover,:focus-visible) {transform:none}
+  #doctrine .army-card {transition:none}
+}
+#standby {
+  position:absolute;inset:0;display:grid;place-items:center;z-index:40;
+  background:#031018b0;backdrop-filter:blur(3px);font:600 16px system-ui,sans-serif;
+  text-align:center;color:#eafffb
+}

@@ -1,3 +1,4 @@
+import {unitCost} from "../../../shared/doctrine";
 import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, controlsBridge, dist, flank, type Point} from "../../../shared/front";
 import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, roleName} from "../../../shared/units";
 import {elevationAt, isPassable} from "../../../shared/terrain";
@@ -135,12 +136,12 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
     }
     case "ground": {
       const base=s.bases.find(b=>b.owner===p);
-      const unit=FACTION_TURRET[s.faction],st=UNIT_STATS[unit];
+      const unit=FACTION_TURRET[s.faction],st=UNIT_STATS[unit],cost=unitCost(unit,s.armyDoctrine);
       const buildable=isPassable(point.x,point.y,s.seed,s.gridW,s.gridH);
       status="Sector "+point.x+" / "+point.y;
       rally("Rally here");
-      rows.push({label:"Build "+st.label,icon:"tower",detail:st.cost+" cr",action:{type:"build",unit,...point},
-        blocked:!base||dist(base,point)>DEFAULT_BUILD_RADIUS?"Outside HQ range":!buildable?"Unsuitable terrain":s.front.strength>=CAP?"Unit limit reached":funds(st.cost)});
+      rows.push({label:"Build "+st.label,icon:"tower",detail:cost+" cr",action:{type:"build",unit,...point},
+        blocked:!base||dist(base,point)>DEFAULT_BUILD_RADIUS?"Outside HQ range":!buildable?"Unsuitable terrain":s.front.strength>=CAP?"Unit limit reached":funds(cost)});
       break;
     }
   }

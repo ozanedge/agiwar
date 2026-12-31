@@ -6,13 +6,13 @@ type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
 import { GameState, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { ULTIMATES } from "../../shared/ultimates.js";
-import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type Faction, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
+import { DEFAULT_BUILD_RADIUS, UNIT_STATS, INVESTMENTS, investCost, GRID_SCALE, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
 import { isPassable } from "../../shared/terrain.js";
 import { compilePolicies } from "./compiler.js";
 import { FieldGeneralRunner, createFieldGeneral } from "./fieldgeneral.js";
 import { AdvisorRunner, createAdvisor } from "./advisor.js";
 import { DecisionRunner, createDecisionRunner } from "./decisions.js";
-import { ARMY_DOCTRINES } from "../../shared/doctrine.js";
+import { ARMIES, DEFAULT_ARMY, armyFor, legacyBuild, unitCost, type Army } from "../../shared/doctrine.js";
 
 const TICK_HZ = Number(process.env.TICK_HZ ?? 10);
 const NET_HZ = Number(process.env.NET_HZ ?? 5); // broadcast rate (<= TICK_HZ) — caps egress
@@ -51,6 +51,8 @@ const sendState = (ws: Receiver, g: GameState, player: number, includeShots = fa
     bonuses: b, invest: g.players[player].invest, queuedInvest: g.players[player].queuedInvest,
     morale: g.players[player].morale, boosterCost: boosterCost(g, player),
     armyDoctrine: g.players[player].armyDoctrine,
+    armies: g.players.map(p => p.armyDoctrine),
+    nextAirSupport: g.players[player].nextAirSupport,
     faction: g.players[player].faction, factions: g.players.map((p) => p.faction),
     rally: g.players[player].rally ? { x: g.players[player].rally!.x, y: g.players[player].rally!.y } : null,
     front:intel(g,player),
@@ -100,14 +102,22 @@ async function recompileCamps(ws: Receiver, g: GameState, player: number, camps:
   sendOwnCamps(ws, g, player);
 }
 
-// Spawn a player's opening forces — uses their (already-set) faction's turret + roster units.
-function seed(g: GameState, player: number, bot: boolean) {
-  const b = g.bases[player];
-  spawnUnit(g, player, null, FACTION_TURRET[g.players[player].faction], { x: b.x, y: b.y + (player === 0 ? -1 : 1) * 3 * GRID_SCALE }); // starting strongpoint, toward the field
-  if (bot) { for (let i = 0; i < 4; i++) spawnUnit(g, player, "aggressive"); return; }
-  for (const c of ["aggressive", "recon", "defensive"] as const) { spawnUnit(g, player, c); spawnUnit(g, player, c); }
+function deploy(g: GameState, owner: number, army: Army) {
+  applyArmyDoctrine(g,owner,army.id);
+  const hq=g.bases[owner], y=hq.y+(owner===0?-1:1)*3*GRID_SCALE;
+  const tower=FACTION_TURRET[army.roster];
+  const offsets=army.id==="citadel" ? [-3,3] : [0];
+  for (const dx of offsets) spawnUnit(g,owner,null,tower,{x:hq.x+dx*GRID_SCALE,y});
+  for (const [camp,unit] of army.opening) spawnUnit(g,owner,camp,unit);
 }
-const randFaction = (): Faction => FACTIONS[Math.floor(Math.random() * FACTIONS.length)];
+
+// Older multiplayer command logs carry a separate doctrine and roster.
+function legacyOpening(g: GameState, owner: number, bot: boolean) {
+  const b = g.bases[owner];
+  spawnUnit(g, owner, null, FACTION_TURRET[g.players[owner].faction], { x: b.x, y: b.y + (owner === 0 ? -1 : 1) * 3 * GRID_SCALE });
+  if (bot) { for (let i = 0; i < 4; i++) spawnUnit(g, owner, "aggressive"); return; }
+  for (const c of ["aggressive", "recon", "defensive"] as const) { spawnUnit(g, owner, c); spawnUnit(g, owner, c); }
+}
 
 // Unscaled unit health in v2 saves, for chassis changed by the combat rebalance.
 const previousHP: Partial<Record<UnitType, number>> = {
@@ -136,12 +146,8 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
   const advisors: (AdvisorRunner | null)[] = [createAdvisor(0,saved?.advisor), bot ? null : createAdvisor(1)];
   const decisions: (DecisionRunner | null)[] = [createDecisionRunner(0), bot ? null : createDecisionRunner(1)];
 
-  // the sim stays PAUSED until every HUMAN picks a doctrine + faction; non-human (bot) slots are pre-chosen.
-  const isHuman = [false, false];
-  for (const m of members) isHuman[m.player] = true;
-  const chosen = [0, 1].map((i) => !isHuman[i]);
-  // Bots get a random faction + opening forces now; humans are seeded when they pick (see chooseArmyDoctrine).
-  if (!saved) for (const i of [0, 1]) if (!isHuman[i]) { setFaction(game, i, randFaction()); seed(game, i, true); }
+  // The solo opponent is deployed once we know the player's army.
+  const chosen = [0,1].map(i => !members.some(m=>m.player===i));
 
   restoreBeacons(saved?.beacons ?? []);
   if (saved) {
@@ -188,20 +194,35 @@ export function createRoom(humans: Receiver[], bot: boolean, mapSeed: number, sa
       send(m.ws,{type:"notice",level:"info",text:"Solo battle resumed from this tab."});
       continue;
     }
-    send(m.ws, { type: "notice", level: "info", text: `Matched — you are Player ${m.player + 1} (vs ${bot ? "bot" : "human"}). Pick your doctrine to begin.` });
+    send(m.ws, { type: "notice", level: "info", text: `Matched — you are Player ${m.player + 1} (vs ${bot ? "bot" : "human"}). Choose your army to begin.` });
     sendOwnCamps(m.ws, game, m.player);
     sendState(m.ws, game, m.player);
-    send(m.ws, { type: "doctrineOffer", current: game.players[m.player].armyDoctrine, faction: game.players[m.player].faction }); // pick a faction + build identity (sim is paused until chosen)
+    send(m.ws, { type: "doctrineOffer", current:DEFAULT_ARMY.id, faction:DEFAULT_ARMY.roster });
   }
   return room;
 }
 
-// Begin the match once doctrines are locked in — unpauses the sim loop. Idempotent.
+// All clients replay this choice on the same tick, including a timed-out seat.
 export function startMatch(room: Room) {
   if (room.started || room.over) return;
-  // backstop: any human who never picked gets seeded now with the default faction so they aren't empty.
-  const human = [false, false]; for (const m of room.members) human[m.player] = true;
-  for (let i = 0; i < room.chosen.length; i++) if (human[i] && !room.chosen[i]) { seed(room.game, i, false); room.chosen[i] = true; }
+  const g=room.game;
+  for (const m of room.members) {
+    if (!room.chosen[m.player]) {
+      deploy(g,m.player,DEFAULT_ARMY);
+      room.chosen[m.player]=true;
+      sendOwnCamps(m.ws,g,m.player);
+    }
+  }
+  if (room.bot) {
+    const own=g.players[0];
+    if (armyFor(own.armyDoctrine)) {
+      const opponents=ARMIES.filter(a=>a.id!==own.armyDoctrine);
+      deploy(g,1,opponents[(g.seed>>>0)%opponents.length]);
+    } else {
+      setFaction(g,1,own.faction==="anthropic"?"openai":"anthropic");
+      legacyOpening(g,1,true);
+    }
+  }
   room.started = true;
   if(room.bot)room.game.front.commands[1].leader=(["Vance","Reyes","Mercer"] as const)[room.game.seed%3];
   for (const m of room.members) DEV_SPAWN.forEach((t, i) => { // laid out in a grid out in the open, in front of the base
@@ -216,11 +237,14 @@ export function startMatch(room: Room) {
     const y = Math.max(0, Math.min(GRID_H - 1, Math.round(b.y + dir * (30 + Math.floor(i / 6) * 4) * GRID_SCALE)));
     spawnUnit(room.game, foe, "aggressive", t, { x, y });
   });
-  for (const m of room.members) send(m.ws, { type: "notice", level: "info", text: "▸ Doctrine locked — battle begins." });
+  for (const m of room.members) {
+    const own = armyFor(g.players[m.player].armyDoctrine), other = armyFor(g.players[1-m.player].armyDoctrine);
+    send(m.ws, { type:"notice", level:"info", text: own && other ? own.name+" vs "+other.name+" · Battle begins" : "Battle begins" });
+  }
 }
 
 export function tickRoom(room: Room) {
-  if (room.over || !room.started) return; // PAUSED until doctrines are picked — sim does not advance
+  if (room.over || !room.started) return; // PAUSED until armies are picked — sim does not advance
   const g = room.game;
   while (room.botForges.length && room.botForges[0] <= g.tick) {
     room.botForges.shift();
@@ -342,11 +366,12 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
       return;
     }
     const p = g.players[player];
-    if (p.resources < stats.cost) {
-      send(ws, { type: "notice", level: "error", text: `Not enough resources for ${stats.label} — need ${stats.cost}, have ${Math.floor(p.resources)}.` });
+    const cost = unitCost(msg.unit,p.armyDoctrine);
+    if (p.resources < cost) {
+      send(ws, { type: "notice", level: "error", text: `Not enough resources for ${stats.label} — need ${cost}, have ${Math.floor(p.resources)}.` });
       return;
     }
-    p.resources -= stats.cost;
+    p.resources -= cost;
     spawnUnit(g, player, null, msg.unit, { x, y });
     send(ws, { type: "notice", level: "info", text: `${stats.label} placed.` });
     return;
@@ -442,30 +467,20 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   }
 
   if (msg.type === "chooseArmyDoctrine") {
-    const d = ARMY_DOCTRINES.find((x) => x.id === msg.id);
-    if (!d) return;
-    const firstPick = !room.chosen[player]; // seed opening forces once, on the first pick
-    if (msg.faction === "anthropic" || msg.faction === "openai") setFaction(g, player, msg.faction); // faction BEFORE seeding/doctrine so the roster is right
-    applyArmyDoctrine(g, player, d.id); // sets build identity AND seeds the opening budget to match
-    if (firstPick) seed(g, player, false); // spawn this human's faction-correct opening forces
-    // single-player: force the bot to the OPPOSITE faction (so the matchup is always visibly asymmetric,
-    // not a same-color mirror). Re-seed its opening forces since the match is still paused (no ticks yet).
-    if (firstPick && room.bot) {
-      const foe = player === 0 ? 1 : 0;
-      if (!room.members.some((m) => m.player === foe)) {
-        setFaction(g, foe, g.players[player].faction === "anthropic" ? "openai" : "anthropic");
-        g.units = g.units.filter((u) => u.owner !== foe); // drop the bot's random-faction seed units
-        seed(g, foe, true); // reseed with the opposite faction's roster
-      }
-    }
-    sendState(ws, g, player);
-    sendOwnCamps(ws, g, player); // push the doctrine-aligned camp budgets so the Sankey reflects them
-    const fac = g.players[player].faction === "openai" ? "OpenAI" : "Anthropic";
-    send(ws, { type: "notice", level: "info", text: `${fac} · ${d.label} — ${d.hint}.` });
-    // gate: the match only begins once EVERY human has locked a doctrine (solo → just this player;
-    // PvP → both). Until then the sim stays paused in tickRoom.
-    room.chosen[player] = true;
-    if (!room.started && room.chosen.every(Boolean)) startMatch(room);
+    if (room.started || room.chosen[player]) return;
+    const army=armyFor(msg.id);
+    if (army) {
+      // Only the ID selects a new army. A second roster cannot be layered on top.
+      deploy(g,player,army);
+    } else if (legacyBuild(msg.id) && msg.faction && FACTIONS.includes(msg.faction)) {
+      setFaction(g,player,msg.faction);
+      applyArmyDoctrine(g,player,msg.id);
+      legacyOpening(g,player,false);
+    } else return;
+    room.chosen[player]=true;
+    if (room.chosen.every(Boolean)) startMatch(room);
+    sendState(ws,g,player);
+    sendOwnCamps(ws,g,player);
     return;
   }
 
