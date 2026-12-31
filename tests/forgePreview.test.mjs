@@ -57,3 +57,19 @@ test("all preview directions and animation frames fit the stage using the shippe
     }
   }
 });
+
+test("ultimate tanks remain larger than regular tanks without dwarfing them",()=>{
+  const width=unit=>{
+    const model=read(unit);
+    return Math.max(...model.f.map(f=>f.w))/model.res;
+  };
+  for(const faction of api.FACTIONS){
+    const regular=api.FACTION_ROLE_UNIT[faction].defensive;
+    for(const pair of ["1-1","1-4"]){
+      const {unit,scale}=api.resolveSpawn(api.ULTIMATES[pair].effect,faction);
+      // Unit geometry and the parent container both use the spawn scale.
+      const ratio=width(unit)*scale**2/width(regular);
+      assert.ok(ratio>=1.5 && ratio<=2.1,unit+" relative width "+ratio);
+    }
+  }
+});

@@ -241,3 +241,16 @@ body:not(.cinema,.in-replay) #app[data-layout=panels]:not(:has(#endscreen.show))
   #app[data-layout=panels] #forge .slot{height:34px;width:34px}
   #app[data-layout=panels] #controls .orders textarea{padding:5px}
 }
+
+/* Show progress independently of the earned level pips. */
+#app #invest button.up.researching {
+  position:relative;opacity:1;cursor:progress;box-shadow:none;overflow:hidden;
+  background:linear-gradient(90deg,#1e8f863d var(--research-progress),transparent 0),#082426
+}
+#app #invest .researching::after {
+  content:"";position:absolute;left:0;bottom:0;height:3px;width:var(--research-progress);
+  background:#54e6cc;border-radius:2px
+}
+#app #invest .up.researching .upq {font:700 14px/1.2 ui-monospace,monospace;color:#7dfae2}
+#app #invest .up:disabled:not(.researching) {cursor:default;opacity:.65}
+#app #invest .up:disabled:not(.researching):hover {box-shadow:none;background:rgba(0,255,209,.04);border-color:rgba(0,255,209,.16)}

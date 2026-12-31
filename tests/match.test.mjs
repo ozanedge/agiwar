@@ -111,3 +111,32 @@ test('solo starts with a bot and no queue', async()=>{
   assert.equal(s.room.game.tick,10);
   assert.ok(log.some(m=>m.type==='state'&&m.tick===10));
 });
+
+test('the logged surrender belongs to its sender and ends both simulations exactly once',async()=>{
+  const a=await client(),b=await client();
+  await a('join');
+  const right=await b('join'),left=await a('join');
+  await a('sync',{batch:[{type:'chooseArmyDoctrine',id:'citadel'}],nonce:uuid()});
+  await b('sync',{batch:[{type:'chooseArmyDoctrine',id:'ember'}],nonce:uuid()});
+  const concession={batch:[{type:'surrender',player:0}],nonce:uuid()};
+  await b('sync',concession);
+  await b('sync',concession);
+  const {orders}=await a('sync');
+  assert.equal(orders.length,3);
+  for(const seat of [left,right]){
+    const session=await makeEngine(),log=[];
+    const battle=session(seat.seed,seat.started,seat.player,false,msg=>log.push(msg));
+    battle.add(orders);
+    const until=orders.at(-1).elapsed+1000;
+    await battle.advance(until,Math.ceil(until/100));
+    const tick=battle.room.game.tick;
+    assert.ok(battle.room.over);
+    assert.ok(battle.room.game.bases.every(b=>b.hp===b.maxHp));
+    await battle.local({type:'surrender'});
+    await battle.advance(until+1000);
+    assert.equal(battle.room.game.tick,tick);
+    assert.deepEqual(log.filter(m=>m.type==='gameover'),[
+      {type:'gameover',won:seat.player===0,draw:false,surrendered:true}
+    ]);
+  }
+});

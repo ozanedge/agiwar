@@ -13,7 +13,7 @@ Pick a card to deploy in solo or multiplayer. The 15-second countdown defaults t
 
 ## River campaign
 
-Destroy the enemy HQ to win. Your HQ must fall for you to lose. If both are destroyed on the same tick, the match ends in a draw. Territory and supply affect the fighting, and there is no score limit or timer. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
+Destroy the enemy HQ to win. You lose if your HQ falls or you surrender. If both are destroyed on the same tick, the match ends in a draw. Territory and supply affect the fighting, and there is no score limit or timer. Each side can field 180 units including buildings. At the cap, production waits for space without charging for skipped units.
 
 Open **Operations** with M. Choose a facility or bridge to focus the camera or give orders. A ground unit captures an uncontested site in 10 seconds, a builder in four. Destroyed sites need 12 seconds to rebuild. Own a continuous path from headquarters to power a site. Oil boosts income, factories improve armor and training, radar provides sight and air defense, and artillery shells visible enemy formations. Losing supply reduces ground movement speed by 26% and damage by 30%. Orange rings identify isolated friendly forces.
 
@@ -29,13 +29,23 @@ Click a unit to see its role, target class and damage against each class. Select
 - Protect powerful guns behind tougher escorts. A Railgun Walker has 36 HP before bonuses, a Medium Tank has 160 and a Mammoth Tank has 240. Units prioritize aircraft they can hit, then targets they counter within range.
 - All four armies start with rocket troops. Ask for “rocket troops” in Orders to train more.
 
+## Research
+
+Select a project under **Research** in the budget panel (B). Each level takes **60 seconds of battle time** after payment. You can research one level at a time. The bar and countdown show progress. Normal production continues during research. The bonus applies when the countdown finishes.
+
+If credits are short, automatic production pauses while you save. Select the same project again to cancel saving, or choose another project. Once funded, research runs to completion. Reloading a solo battle restores the project with its remaining time.
+
+## Leaving a battle
+
+Select **Leave** (the flag in the top bar) or the × on the army picker. **Keep playing** dismisses the dialog. **Surrender** concedes the match and shows the results and replay. **Quit to menu** ends the match and returns to the invite screen. Both choices clear the solo save or award your online opponent a win. The battle continues while the dialog is open. Leaving the matchmaking queue before pairing is free.
+
 ## Battlefield controls
 
 Ground troops and hovering aircraft automatically look for a way around a blocked approach. They can back out of a pocket, pass an ally, then resume the original order. When a lane is completely sealed, units wait and try again. Fixed-wing aircraft keep their banking and separation behavior.
 
 - **Right-click the battlefield** or press and hold on a touchscreen for orders. Choose a 30-second rally or build a turret near HQ. Right-click a unit to inspect it, or select a facility, bridge or HQ for orders specific to that location. The menu shows costs before you commit. Escape or a click outside dismisses it.
 
-- Budget and upgrades stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
+- Budget and research stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
 - Press **F** or select **Low flash** in the top bar for softer beams, fewer sparks and reduced impact glare. This follows the system reduced-motion preference until you make a choice. The browser remembers your choice where local storage is available.
 - Press **I** to hide the controls for an immersive view. Press I or Escape to restore them. The battle keeps running while the controls are hidden. Press C to follow the action automatically.
 - A cyan beacon marks a friendly unit and red marks an enemy. Damaged units show health bars. Hover over or pin a unit to inspect it at full health.

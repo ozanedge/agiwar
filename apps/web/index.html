@@ -137,10 +137,8 @@
       .up { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border: 1px solid rgba(0,255,209,.16); border-radius: 6px; background: rgba(0,255,209,.04); cursor: pointer; transition: background .12s, border-color .12s, box-shadow .12s, opacity .12s; }
       .up:hover { border-color: rgba(0,255,209,.5); background: rgba(0,255,209,.09); }
       .up.queued { border-color: var(--accent); background: rgba(0,255,209,.12); box-shadow: 0 0 12px rgba(0,255,209,.3); }
-      .up.paused { opacity: .42; }
       .up .upq { min-width: 56px; text-align: right; font-size: 9.5px; color: #6b7a8d; }
       .up.queued .upq { color: var(--accent); font-weight: 700; }
-      .up .upq b { color: var(--danger); margin-left: 3px; }
       .up .ico { width: 34px; height: 34px; flex: 0 0 34px; display: flex; align-items: center; justify-content: center; border-radius: 7px; background: rgba(0,255,209,.1); color: var(--accent); filter: drop-shadow(0 0 5px rgba(0,255,209,.4)); }
       .svgico { width: 76%; height: 76%; display: block; }
       .up .nm { flex: 1; font-size: 11px; color: var(--text); line-height: 1.25; }
@@ -259,11 +257,12 @@
         <button id="view-mode" title="Switch to a lightweight live map without leaving the match">Tactical view</button>
         <button id="low-flash" aria-label="Low flash" aria-pressed="false" aria-keyshortcuts="F" title="Low flash (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/><circle cx="12" cy="12" r="5"/><path d="M12 7a5 5 0 0 0 0 10Z" fill="currentColor"/></svg><span>Low flash</span></button>
         <button id="cinema" aria-label="Immersive view" title="Immersive view (I)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h6m6 0h6v5M3 15v5h6m6 0h6v-5"/></svg></button>
+        <button id="leave-battle" aria-label="Surrender or quit" aria-haspopup="dialog" title="Surrender or quit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V3m0 2c5-6 9 5 15-1v10c-6 6-10-5-15 1"/></svg><span>Leave</span></button>
       </div>
       <button id="restore-hud" hidden>Show controls · I</button>
       <nav id="dock" aria-label="Command dock">
         <button data-opens="controls" accesskey="o" title="Orders and generals (O)"><svg viewBox="0 0 24 24"><path d="m4 12 16-8-6 17-3-7zM11 14l9-10"/></svg>Orders</button>
-        <button data-opens="left" accesskey="b" title="Budget and upgrades (B)"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16v-5h3v5m3 0V4h3v12m3 0V8h3v8"/></svg>Budget</button>
+        <button data-opens="left" accesskey="b" title="Budget and research (B)"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16v-5h3v5m3 0V4h3v12m3 0V8h3v8"/></svg>Budget</button>
         <button data-opens="right" accesskey="a" title="Artifacts and forge (A)"><svg viewBox="0 0 24 24"><path d="m12 2 9 9-9 11-9-11zM3 11h18M12 2l-3 9 3 11 3-11z"/></svg>Artifacts</button>
       </nav>
       <div id="left" role="region" tabindex="-1" hidden>
@@ -272,8 +271,8 @@
           <h4>Budget flow</h4>
           <svg id="sankey"></svg>
           <div class="sub">Managed by your advisor</div>
-          <h4 style="margin-top: 10px">Upgrades</h4>
-          <div class="sub">Queue an upgrade to pause other spending.</div>
+          <h4 style="margin-top: 10px">Research</h4>
+          <div class="sub" id="research-hint">60s per level once funded.</div>
           <div id="invest"></div>
         </div>
         <button id="mboost">🍱 Send meals &amp; entertainment to units</button>

@@ -119,7 +119,7 @@ export function createDecisionRunner(player: number): DecisionRunner {
             opts: [
               { key: "press", label: "Press the attack", detail: "March on the enemy base", run: () => { setRally(enemyBase.x, enemyBase.y, 26); applyFieldOrder(g, player, "push", "all", 22 * TICK_HZ, "press the attack"); } },
               { key: "scout", label: "Scout wide", detail: "Find their forces & outposts", run: () => { g.players[player].rally = null; } },
-              { key: "bank", label: "Bank & upgrade", detail: "Shift to savings + turrets", refreshCamps: true, run: () => { const p = g.players[player]; const agg = p.camps.find((c) => c.id === "aggressive"); if (agg) agg.production.budgetPct = Math.max(0, agg.production.budgetPct - 10); p.turretBudget = Math.min(60, p.turretBudget + 10); } },
+              { key: "bank", label: "Bank for research", detail: "Shift to savings + turrets", refreshCamps: true, run: () => { const p = g.players[player]; const agg = p.camps.find((c) => c.id === "aggressive"); if (agg) agg.production.budgetPct = Math.max(0, agg.production.budgetPct - 10); p.turretBudget = Math.min(60, p.turretBudget + 10); } },
             ],
           };
         }

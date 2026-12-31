@@ -78,3 +78,14 @@
   background:#031018b0;backdrop-filter:blur(3px);font:600 16px system-ui,sans-serif;
   text-align:center;color:#eafffb
 }
+.army-panel .army-countdown {margin-left:auto}
+.army-panel .army-exit {
+  flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;
+  background:#11262e;color:#c1d9d8;border-color:#4a666c;font:23px/1 system-ui
+}
+.army-panel .army-exit:hover {color:#ffbeac;border-color:#ffbeac}
+@media(max-width:390px) {
+  .army-panel header {gap:6px}
+  .army-panel .army-countdown {grid-template-columns:0 34px;column-gap:0}
+  .army-countdown span {display:none}
+}

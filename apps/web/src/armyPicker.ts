@@ -2,7 +2,7 @@ import "./armyPicker.css";
 import { ARMIES, DEFAULT_ARMY, type Army } from "../../../shared/doctrine";
 import { illustrateArmy, insignia } from "./armyArt";
 
-export function showArmyPicker(select:(army:Army)=>void) {
+export function showArmyPicker(select:(army:Army)=>void, leave:()=>void) {
   const el=document.createElement("section");
   el.id="doctrine";
   el.setAttribute("role","dialog");
@@ -19,6 +19,7 @@ export function showArmyPicker(select:(army:Army)=>void) {
             <circle class="army-ring" cx="22" cy="22" r="19" pathLength="100"/></svg>
           <b>15</b>
         </div>
+        <button class="army-exit" title="Surrender or quit" aria-label="Surrender or quit" aria-haspopup="dialog">×</button>
       </header>
       <div class="army-grid"></div>
     </div>`;
@@ -61,11 +62,14 @@ export function showArmyPicker(select:(army:Army)=>void) {
     ring.style.strokeDashoffset=String(100-left*100/duration);
     if(!left)choose(DEFAULT_ARMY);
   },100);
+  const exit=el.querySelector<HTMLButtonElement>(".army-exit")!;
+  exit.onclick=leave;
+  const controls=[...cards,exit];
   el.onkeydown=e=>{
     if(e.key!=="Tab") return;
-    const i=cards.indexOf(document.activeElement as HTMLButtonElement);
+    const i=controls.indexOf(document.activeElement as HTMLButtonElement);
     e.preventDefault();
-    cards[i<0 ? 0 : (i+cards.length+(e.shiftKey?-1:1))%cards.length].focus();
+    controls[i<0 ? 0 : (i+controls.length+(e.shiftKey?-1:1))%controls.length].focus();
   };
   document.body.append(el);
   cards.find(b=>b.dataset.army===DEFAULT_ARMY.id)?.focus({preventScroll:true});

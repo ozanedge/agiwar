@@ -51,7 +51,7 @@ function summarize(g: GameState, player: number): Summary {
     `Army: ${armyFor(p.armyDoctrine)?.name ?? p.armyDoctrine}. ${armyFor(p.armyDoctrine)?.perk ?? ""} Trainable units: ${roster}. ` +
     `Banked resources: ${Math.floor(p.resources)}. Income ~${incomeS}/s. Army: ${own.length} units (${comp}). ` +
     `Home base hp: ${baseHp}%. Outposts held: ${arts} (${neutralArts} unclaimed on map). ` +
-    `Current budgets: ${budgets}. Current camp production — attack:${mixStr("aggressive")} intel:${mixStr("recon")} defense:${mixStr("defensive")} builder:${mixStr("builder")}. Upgrades: ${inv}.`;
+    `Current budgets: ${budgets}. Current camp production — attack:${mixStr("aggressive")} intel:${mixStr("recon")} defense:${mixStr("defensive")} builder:${mixStr("builder")}. Research: ${inv}.`;
   const sig = [Math.round(p.resources / 200), Math.round(own.length / 4), Math.round(baseHp / 25), arts, Math.min(3, neutralArts)].join("/");
   return { text, sig };
 }
@@ -123,7 +123,7 @@ export function createAdvisor(player: number, saved?:ReturnType<AdvisorRunner["c
           set("aggressive", d.attack); set("recon", d.intel); set("defensive", d.defense); set("builder", d.builder);
           p.turretBudget = Math.round(d.turret * s);
           // per-camp production: retool any camp the advisor specified (each camp can train any unit
-          // type — "attack tanks, defense gunners" etc). Upgrades remain the player's call.
+          // type — "attack tanks, defense gunners" etc). Research remains the player's call.
           let mixNote = "";
           for (const c of p.camps) if (d.mixes[c.id]) c.production.mix = { ...d.mixes[c.id] };
           const changed = p.camps.filter((c) => d.mixes[c.id]);
