@@ -34,6 +34,8 @@ Open **Operations** with M. Choose a facility or bridge to focus the camera or g
 
 A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. The camera follows a confirmed raid through the bomb drop or interception. Pan or zoom to take control immediately. Enemy radar, rockets and other air defenses can intercept the bomber. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
 
+Select a bridge in **Operations** or right-click it to preview whose sites would lose supply. A second route can keep every site connected. Select an outpost to see whether taking it would restore supply, or how many other sites depend on it. These estimates use current public ownership and bridge status.
+
 ## Unit matchups
 
 Click a unit to see its role, target class and damage against each class. Select two artifacts to see your army’s unit or squad on the forge platform. Click or tap the preview to enlarge it. Drag horizontally or use the arrow keys to turn the model. Low flash and reduced motion stop the automatic rotation. Inspecting a combination costs nothing until you press **Forge**.

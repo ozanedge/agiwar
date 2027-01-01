@@ -73,7 +73,15 @@ test("operations controls issue real commands and the timeline seeks recorded st
     assert.equal(get("places").children.length,10);
     get("places").children[1].click();
     get("op-action").click();get("op-bomb").click();
-    get("places").children[9].click();get("op-action").click();
+    get("places").children[9].click();
+    assert.equal(get("op-action").disabled,true,"no troops at east bridge");
+    assert.match(get("site-info").textContent,/No sites lose supply/);
+    const ready=structuredClone(s);
+    for(const i of [7,5,3])Object.assign(ready.outposts[i],{owner:0,linked:true});
+    ctrl.receive(ready);
+    assert.equal(get("op-action").disabled,false);
+    assert.match(get("site-info").textContent,/You lose supply to 1 site/);
+    get("op-action").click();
     assert.deepEqual(commands,[{type:"front",action:"secure",index:1},{type:"front",action:"strike",index:1},{type:"front",action:"demolish",index:1}]);
     assert.equal(get("operations").open,true);
     const launched=structuredClone(s);

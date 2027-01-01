@@ -1,7 +1,8 @@
+import {bridgeImpact,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
-import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,CAP,DEMO_COST,benefit,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -279,6 +280,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       const ruined=node.ruinedUntil>s.tick;
       $("site-name").textContent=node.bonus.label+" · "+(ruined?"Ruins":node.owner<0?"Neutral":node.owner===p?"Friendly":"Hostile");
       $("site-info").textContent=(ruined?"Rebuilds in "+Math.ceil((node.ruinedUntil-s.tick)/10)+"s":node.owner<0?"Capture "+Math.floor(100*node.capProgress)+"%":(node.linked?"Supplied":"Isolated")+" · "+Math.ceil(node.hp)+" HP")+" · "+benefit[node.facility]+".";
+      const impact=!ruined&&siteImpact(s,selected);
+      if(impact)$("site-info").textContent+=" "+impact+".";
       action.textContent=node.owner===p?"Defend":"Secure";
       action.disabled=false;
       bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
@@ -286,8 +289,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     }else{
       const i=selected-8,down=f.bridges[i];
       $("site-name").textContent=flank(i)+" Bridge";
-      $("site-info").textContent=down?"Reopens in "+Math.ceil(down/10)+"s":"Control an adjacent connected site or send ground forces within 64 cells. Demolition cuts both supply lines for 45s.";
-      action.textContent="Demolish "+DEMO_COST;action.disabled=!!down||s.resources<DEMO_COST;
+      const ready=controlsBridge(s.outposts,s.units,p,i,s.tick);
+      $("site-info").textContent=down?"Reopens in "+Math.ceil(down/10)+"s":
+        "Demolish for 45s. "+bridgeImpact(s,i)+"."+
+        (ready?"":" Control a linked bridgehead or move active ground troops within 64 cells.");
+      action.textContent="Demolish "+DEMO_COST;action.disabled=!!down||!ready||s.resources<DEMO_COST;
     }
     for(const b of $("leadership").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.textContent===cmd.leader));
     $("op-style").textContent=leaders[cmd.leader];

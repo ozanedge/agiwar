@@ -1,3 +1,4 @@
+import {bridgeImpact,siteImpact} from "./supply";
 import {forgePlan} from "../../../shared/armory";
 import {contacts,DISABLE_TICKS,WEAPONS} from "../../../shared/fireSupport";
 import {unitCost} from "../../../shared/doctrine";
@@ -116,6 +117,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const own=a.owner===p,ruins=a.ruinedUntil>s.tick;
       title=a.bonus.label;tone=side(a.owner);
       status=ruins?"Rebuilding · "+Math.ceil((a.ruinedUntil-s.tick)/10)+"s":tone+(a.owner<0?"":" · "+Math.ceil(a.hp)+" HP");
+      const impact=!ruins&&siteImpact(s,t.index);
+      if(impact)status+=" · "+impact;
       rows.push({label:own?"Defend site":"Secure site",icon:own?"shield":"flag",action:front(own?"defend":"secure",t.index),
         blocked:ruins?"Site in ruins":undefined});
       if(!own)rows.push({label:"Air raid",icon:"plane",detail:BOMB_COST+" cr",action:front("strike",t.index),
@@ -126,7 +129,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
     case "bridge": {
       const down=s.front.bridges[t.index];
       title=flank(t.index)+" Bridge";
-      status=down?"Reopens in "+Math.ceil(down/10)+"s":"Crossing open";
+      status=down?"Reopens in "+Math.ceil(down/10)+"s":"Open · "+bridgeImpact(s,t.index);
       if(!down)rally();
       rows.push({label:"Demolish bridge",icon:"blast",detail:DEMO_COST+" cr",action:front("demolish",t.index),
         blocked:down?"Bridge down":!controlsBridge(s.outposts,s.units,p,t.index,s.tick)?"Move active troops closer":funds(DEMO_COST)});
