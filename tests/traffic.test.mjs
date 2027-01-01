@@ -141,3 +141,37 @@ test("a busy first army can't starve later units of route searches",()=>{
   for(let i=0;i<70;i++)api.step(g);
   assert.ok(waiting.x>280);
 });
+
+for (const [unit,wall,otherLayer] of [
+  ["gunner","mammoth","gunship"],
+  ["gunship","gunship","tank"]
+]) {
+  test(unit+" takes a long detour around a same-layer wall at the edge",()=>{
+    const g=arena(80,600);
+    const mover=add(g,unit,12,600);
+    // Close the straight route. The row ends are 18 cells off the axis.
+    const parked=[-18,-6,6,18].map(d=>add(g,wall,19,600+d,2,true));
+    add(g,otherLayer,12,600,2,true);
+    let offset=0;
+    for(let i=0;i<120;i++){
+      tick(g);
+      offset=Math.max(offset,Math.abs(mover.y-600));
+      assert.ok(mover.x>=0);
+    }
+    assert.ok(offset>=18);
+    assert.ok(mover.x>35);
+    assert.deepEqual(parked.map(u=>u.x),[19,19,19,19]);
+  });
+}
+
+test("a long blocked route opens after one disabled unit leaves the formation",()=>{
+  const g=arena(324,600);
+  g.passGrid.fill(0);
+  for(let y=574;y<=626;y++)g.passGrid.fill(1,y*api.GRID_W+210,y*api.GRID_W+400);
+  const mover=add(g,"gunner",260,600);
+  const line=[-24,-12,0,12,24].map(d=>add(g,"mammoth",267,600+d,2,true));
+  for(let i=0;i<16;i++){ tick(g); assert.ok(mover.x<267); }
+  g.units=g.units.filter(u=>u!==line[2]);
+  for(let i=0;i<40;i++)tick(g);
+  assert.ok(mover.x>275);
+});
