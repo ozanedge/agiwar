@@ -116,6 +116,29 @@ test("operations controls issue real commands and the timeline seeks recorded st
       const home=you?20:780,away=800-home;
       ctrl.receive({...structuredClone(s),you,rally:{x:260,y:away,until:186,supply:true}});
       assert.match(get("op-phase").textContent,/Push enemy HQ.*19s/);
+      const contact={...structuredClone(s),you,rally:{x:260,y:away,until:186,supply:true},
+        units:[{id:11,owner:1-you,x:266,y:home,unit:"tank",hp:60},
+               {id:12,owner:1-you,x:285,y:home,unit:"gunner",hp:25}]};
+      const before=commands.length;
+      const banner=get("dispatch"),button=get("home-camera");
+      ctrl.receive(contact);
+      assert.equal(banner.querySelector("b").textContent,"2 ENEMIES NEAR HQ");
+      assert.match(banner.querySelector("span").textContent,/Push enemy HQ.*19s/);
+      assert.equal(button["data-contacts"],"2");
+      assert.match(button["aria-label"],/Focus your HQ.*1 infantry.*1 armor/);
+      assert.match(get("op-contacts").textContent,/1 infantry.*1 armor/);
+      const incoming=structuredClone(contact);
+      incoming.front.salvos=[{owner:1-you,weapon:"siege",start:0,x:260,y:home}];
+      ctrl.receive(incoming);
+      assert.match(banner.querySelector("b").textContent,/INCOMING/);
+      assert.match(banner.querySelector("span").textContent,/Impact in 3.5s/);
+      assert.equal(button["data-contacts"],"2");
+      ctrl.receive({...contact,units:[]});
+      assert.match(banner.querySelector("b").textContent,/GEN\./);
+      assert.equal(get("op-contacts").textContent,"");
+      assert.equal(button["data-contacts"],"");
+      assert.doesNotMatch(button["aria-label"],/infantry/);
+      assert.equal(commands.length,before,"warnings never issue orders");
       get("op-guard").click();get("op-push").click();
       assert.deepEqual(commands.slice(-2),[
         {type:"setRally",x:260,y:home,supply:true},

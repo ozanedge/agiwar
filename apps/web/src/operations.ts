@@ -1,3 +1,4 @@
+import {homeContacts} from "./homeContacts";
 import {bridgeImpact,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
 import {raidRisk} from "./raidRisk";
@@ -41,6 +42,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div class="ops-row"><button id="op-flank">Feint & flank</button><button id="op-cut">Cut supply</button><button id="op-auto">Auto</button></div>
     <div class="ops-rally">
       <strong>Combat rally · 30s</strong>
+      <p id="op-contacts"></p>
       <div class="ops-row"><button id="op-guard">Guard our HQ</button><button id="op-push">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
       <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
     </div>
@@ -51,7 +53,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -286,12 +288,20 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("control-score").textContent=status;
     $("conditions").textContent=timeCode(s.tick)+"  "+f.weather.light+(f.weather.rain?" / Rain":"");
     $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
+    const contacts=homeContacts(s),homeButton=$("home-camera");
+    const homeLabel="Focus your HQ (H)"+(contacts?" · "+contacts.label+" · "+contacts.detail:"");
+    homeButton.title=homeLabel;
+    homeButton.setAttribute("aria-label",homeLabel);
+    homeButton.setAttribute("data-contacts",contacts?String(contacts.count):"");
     const op=preview??cmd.order;
     $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
     $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
     const incoming=f.salvos?.find(a=>a.owner!==p&&lastImpact(a)>s.tick);
     $("dispatch").classList.toggle("incoming",!!incoming);
+    const showContacts=!!contacts&&!incoming&&!preview;
+    $("dispatch").classList.toggle("home-contact",showContacts);
+    if(showContacts)$("dispatch").querySelector("b")!.textContent=contacts.label.toUpperCase();
     if(incoming){
       const w=WEAPONS[incoming.weapon],next=w.impacts.find(d=>incoming.start+d>s.tick)!;
       $("dispatch").querySelector("b")!.textContent="INCOMING · "+w.name.toUpperCase();
@@ -301,6 +311,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     drawMap(s,mini,false);
     if(!dialog.open)return;
     drawMap(s,atlas,true);
+    $("op-contacts").textContent=contacts?contacts.label+" · "+contacts.detail:"";
     $("op-score").textContent=status+"   ·   "+s.resources+" credits";
     const node=s.outposts[selected];
     const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;

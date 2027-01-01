@@ -101,3 +101,17 @@ body #doctrine{position:fixed;z-index:76;background:radial-gradient(ellipse at c
 #stage #dispatch:hover,#stage #scope:hover{border-color:var(--accent)}
 #stage #dispatch.incoming{border-left-color:#ff8574;background:#230f13ed}
 #stage #dispatch.incoming b{color:#ff9481}
+
+/* Keep the camera control and orders in place as sightings change. */
+#app #topbar #home-camera[data-contacts]:not([data-contacts=""]){
+  position:relative;color:#ffdda6;border-color:#bd935a;background:#3a2b1c
+}
+#home-camera[data-contacts]:not([data-contacts=""])::after{
+  content:attr(data-contacts);position:absolute;top:-.55rem;right:-.38rem;
+  box-sizing:border-box;min-width:1.2rem;padding:0 .22rem;
+  font:700 .8rem/1.2rem ui-monospace,monospace;border-radius:.6rem;
+  color:#21170c;background:#ffcb80;box-shadow:0 0 0 2px #08171c;pointer-events:none
+}
+#app #dock #dispatch.home-contact b,#operations #op-contacts{color:#ffcf8b}
+#operations #op-contacts{margin:4px 0;font-size:.9rem}
+#op-contacts:empty{display:none}
