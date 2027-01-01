@@ -9,8 +9,9 @@
 #attack-training button:focus-visible{outline:2px solid white;outline-offset:2px}
 .training-options{display:grid;gap:6px}
 .training-options button{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px;padding:8px 12px}
+.training-options button span{min-width:0;overflow-wrap:anywhere}
 .training-options small{display:block;color:#aecbcd;font-size:13px}
-.training-options b{font:600 14px ui-monospace,monospace;white-space:nowrap}
+.training-options b{font:600 14px/1.4 system-ui;font-variant-numeric:tabular-nums;white-space:pre;text-align:right;flex:none}
 #attack-training button[aria-pressed=true]{border-color:#43c4af;background:#113d3e}
 .training-options button[aria-pressed=true] b{color:var(--accent)}
 #attack-training footer{display:flex;flex-wrap:wrap;gap:6px;position:sticky;bottom:0;padding-top:6px;background:#091d22;box-shadow:0 10px 0 10px #091d22}

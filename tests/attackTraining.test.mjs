@@ -8,7 +8,7 @@ const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {trainableFor,UNIT_STATS} from "./shared/units";
   export {stubMix} from "./shared/spec";`},
   bundle:true,loader:{".css":"empty"},format:"esm",write:false});
-const {attackTraining,attackChanges,splitPair,trainingContacts,orderLabel,ARMIES,unitCost,trainableFor,UNIT_STATS,stubMix}=
+const {attackTraining,attackChanges,splitPair,trainingContacts,trainingRate,cycleSeconds,orderLabel,ARMIES,unitCost,trainableFor,UNIT_STATS,stubMix}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"));
 
 for(const {id,roster,attackMix} of ARMIES){
@@ -41,6 +41,7 @@ test("the staff label distinguishes all-camp training, budgets and field maneuve
   assert.equal(label(""),"Relay order");
 });
 
+const economy={incomePerSec:20,bonuses:{income:1},front:{strength:20},outposts:[],queuedInvest:null};
 class Element{
   nodes=new Map();
   children=[];
@@ -62,7 +63,7 @@ test("dialog previews cost and split, handles cancel, default, stale orders and 
   globalThis.document={body:new Element(),createElement:()=>new Element()};
   const army=ARMIES.find(a=>a.id==="ember");
   const [flamer,,tank,,rocket]=trainableFor(army.roster);
-  const snapshot={state:{faction:army.roster,armyDoctrine:army.id,units:[],you:0},attack:{mix:{...army.attackMix},budgetPct:44}};
+  const snapshot={state:{...economy,faction:army.roster,armyDoctrine:army.id,units:[],you:0},attack:{mix:{...army.attackMix},budgetPct:44}};
   const button=new Element(),sent=[];
   const finish=attackTraining(button,()=>snapshot,cmd=>sent.push(cmd));
   const dialog=document.body.children[0];
@@ -160,7 +161,7 @@ test("receiving new sightings preserves a pending split, supports pair changes a
   t.after(()=>{globalThis.document=old;});
   globalThis.document={body:new Element(),createElement:()=>new Element()};
   const army=ARMIES.find(a=>a.id==="ironclad");
-  const state={faction:army.roster,armyDoctrine:army.id,units:[],you:1};
+  const state={...economy,faction:army.roster,armyDoctrine:army.id,units:[],you:1};
   const snapshot={state,attack:{mix:{...army.attackMix},budgetPct:36}};
   const button=new Element(),sent=[];
   const panel=attackTraining(button,()=>snapshot,cmd=>sent.push(cmd));
@@ -175,7 +176,7 @@ test("receiving new sightings preserves a pending split, supports pair changes a
   slider.oninput();
   assert.match(slider["aria-valuetext"],/15%.*50%/);
   assert.equal(part("apply").disabled,false);
-  panel.update({you:1,units:[{owner:0,unit:"nod_rocket",hp:9}]});
+  panel.update({...state,you:1,units:[{owner:0,unit:"nod_rocket",hp:9}]});
   assert.equal(part("infantry").textContent,"1");
   assert.equal(part("teams").textContent,"1 rocket team");
   panel.update(state);
@@ -204,4 +205,57 @@ test("receiving new sightings preserves a pending split, supports pair changes a
   assert.match(part("status").textContent,/Orders changed/);
   panel.close();
   assert.deepEqual(sent,[]);
+});
+
+test("Attack cycle uses the training budget, unit cost and only friendly linked factories",()=>{
+  const factory={owner:0,facility:"Factory",linked:true};
+  const state={...economy,you:0,outposts:[factory,{...factory,owner:1},{...factory,linked:false},{...factory,facility:"Oil"}]};
+  const rate=trainingRate(state);
+  assert.equal(rate,24);
+  assert.equal(trainingRate({...state,incomePerSec:32,bonuses:{income:1.6}}),rate);
+  assert.equal(trainingRate({...state,outposts:[factory,factory]}),28);
+  assert.equal(cycleSeconds(rate,90,0,1),null);
+  assert.equal(cycleSeconds(rate,90,20,0),null);
+  for(const [army,expected] of [["ember",45.5],["ironclad",84.9],["kestrel",95.5],["citadel",113.6]]){
+    const a=ARMIES.find(x=>x.id===army);
+    const cost=unitCost(trainableFor(a.roster)[4],army);
+    assert.equal(cycleSeconds(rate,cost,a.budget.aggressive,.15),expected);
+  }
+});
+
+test("rate changes and pauses preserve the current draft and stale warning",t=>{
+  const old=globalThis.document;
+  t.after(()=>{globalThis.document=old;});
+  globalThis.document={body:new Element(),createElement:()=>new Element()};
+  const army=ARMIES.find(a=>a.id==="citadel");
+  const state={...economy,armyDoctrine:army.id,faction:army.roster,units:[],you:0};
+  const snapshot={state,attack:{budgetPct:22,mix:{...army.attackMix}}};
+  const button=new Element(),sent=[];
+  const panel=attackTraining(button,()=>snapshot,cmd=>sent.push(cmd));
+  const part=k=>document.body.children[0].querySelector(".training-"+k);
+  const label=()=>part("options").children[4].querySelector("b").textContent;
+  button.click();
+  const slider=part("slider");
+  slider.valueAsNumber=1;
+  slider.oninput();
+  assert.match(label(),/1%\n~1 per 34m 6s/);
+  slider.valueAsNumber=15;
+  slider.oninput();
+  assert.match(label(),/15%\n~1 per 2m 16s/);
+  panel.update({...state,outposts:[{owner:0,linked:true,facility:"Factory"}]});
+  assert.match(label(),/15%\n~1 per 114s/);
+  panel.update({...state,queuedInvest:"hp"});
+  assert.match(part("status").textContent,/Saving for research/);
+  panel.update({...state,front:{strength:180}});
+  assert.match(part("status").textContent,/Army full/);
+  panel.update(state);
+  assert.match(part("status").textContent,/Estimated/);
+  snapshot.attack.budgetPct=15;
+  part("apply").click();
+  panel.update({...state,queuedInvest:"hp"});
+  slider.oninput();
+  assert.equal(part("apply").disabled,true);
+  assert.match(part("status").textContent,/Orders changed/);
+  assert.deepEqual(sent,[]);
+  panel.close();
 });
