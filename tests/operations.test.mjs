@@ -21,6 +21,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
     appendChild(el){this.children.push(el);}
     prepend(el){this.children.unshift(el);}
     addEventListener(){} remove(){} after(){} click(){this.onclick();}
+    focus(){this.focused=true;}
     showModal(){this.open=true;} close(){this.open=false;}
     querySelector(key){if(!this.matches.has(key))this.matches.set(key,new Element());return this.matches.get(key);}
     querySelectorAll(){return this.children;}
@@ -71,6 +72,24 @@ test("operations controls issue real commands and the timeline seeks recorded st
     }
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
+    // Inspecting the next link is advice, never a capture order.
+    const beforeSupply=commands.length;
+    assert.match(get("op-supply").textContent,/3 sites/);
+    assert.match(get("op-supply").textContent,/30% damage/);
+    assert.equal(get("op-link").hidden,false);
+    get("op-link").click();
+    assert.match(get("site-name").textContent,/West Artillery/);
+    assert.ok(get("site-name").focused);
+    const linked=structuredClone(s);
+    for(const i of [0,2,4,6])Object.assign(linked.outposts[i],{owner:0,linked:true});
+    ctrl.receive(linked);
+    assert.match(get("op-supply").textContent,/West Oil/);
+    assert.equal(get("op-link").hidden,true);
+    ctrl.receive({...structuredClone(s),front:{...s.front,bridges:[80,70]}});
+    assert.match(get("op-supply").textContent,/No open route/);
+    assert.equal(get("op-link").hidden,true);
+    assert.equal(commands.length,beforeSupply);
+    ctrl.receive(structuredClone(s));
     get("places").children[1].click();
     const covered=structuredClone(s);
     for(const i of [1,3,5])Object.assign(covered.outposts[i],{owner:1,linked:true});

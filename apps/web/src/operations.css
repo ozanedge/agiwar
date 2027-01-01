@@ -115,3 +115,10 @@ body #doctrine{position:fixed;z-index:76;background:radial-gradient(ellipse at c
 #app #dock #dispatch.home-contact b,#operations #op-contacts{color:#ffcf8b}
 #operations #op-contacts{margin:4px 0;font-size:.9rem}
 #op-contacts:empty{display:none}
+
+#operations #site-name{scroll-margin-top:96px}
+#operations .op-supply-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+#operations #op-supply{color:#8ce2cf;flex:1 1 190px}
+#operations #op-supply.isolated{color:#ffcf8b}
+#operations #op-link{flex:0 1 auto;padding:6px 9px}
+#operations #op-link[hidden]{display:none}
