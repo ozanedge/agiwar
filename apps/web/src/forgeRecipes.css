@@ -44,6 +44,7 @@
   #forge-recipes .recipes-filters button {font-size:12px;padding:4px}
   #forge-recipes .recipes-list button {grid-template-columns:20px minmax(0,1fr) 72px;gap:6px;padding:8px}
 }
+#right #wave-heading.short-wave {color:#f4d69d;letter-spacing:normal;text-transform:none}
 .forge-warning:not([hidden]) {
   display:block;font:550 12px/1.35 system-ui,sans-serif;color:#f4d69d;
   background:#312c23;margin:5px 5px 0;padding:5px 6px;border-radius:4px;text-wrap:balance

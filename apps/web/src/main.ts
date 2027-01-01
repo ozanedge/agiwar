@@ -1,3 +1,4 @@
+import {waveHeading,waveSpace} from "./deployment";
 import {attackTraining,orderLabel} from "./attackTraining";
 import { riverFlash, structuralDamage, treadTexture } from "./battle";
 import { loadArt, valley } from "./landscape";
@@ -395,6 +396,8 @@ function connect() {
 const invGrid = document.getElementById("inv-grid")!;
 const forgeEl = document.getElementById("forge")!;
 const ultsEl = document.getElementById("ults")!;
+const waveTitle = document.getElementById("wave-heading")!;
+let largestWave = 0;
 const hexCss = (n: number) => "#" + (n & 0xffffff).toString(16).padStart(6, "0");
 // a distinct illustrated icon per artifact (currentColor = the artifact's colour, with a glow)
 const ART_ICON: Record<string, string> = {
@@ -465,17 +468,27 @@ function updateInventory(s: StateMsg) {
   if (bench !== lastForgeSig) { lastForgeSig = bench; renderForge(stock.pairs); }
   const us = s.ultimates ?? [];
   const usig = identity + "|" + us.map((u) => u.id).join(",");
-  const coverage = sig + "|" + usig;
+  const plan = slotA !== null && slotB !== null ? myPlan(ultimateFor(slotA,slotB)) : undefined;
+  const room = plan ? waveSpace(s.front.strength,plan.count) : "";
+  const coverage = sig + "|" + usig + "|" + room;
   if (coverage !== lastCoverageSig) {
     lastCoverageSig = coverage;
     if (forgeView && slotA !== null && slotB !== null) {
       const lost = lostCounters(s,slotA,slotB);
       const labels = {armor:"armor and bases",infantry:"infantry",air:"aircraft"};
-      forgeView.warning(lost.length ? "After this pair, you’ll need more cards to forge against "+
-        lost.map(t=>labels[t]).join(" or ")+"." : "");
+      const tradeoff = lost.length ? "After this pair, you’ll need more cards to forge against "+
+        lost.map(t=>labels[t]).join(" or ")+"." : "";
+      forgeView.warning([room,tradeoff].filter(Boolean).join(" "));
     }
   }
   if (usig !== lastUltSig) { lastUltSig = usig; renderUlts(us); }
+  const heading = waveHeading(s.front.strength,largestWave);
+  if (waveTitle.textContent !== heading) {
+    waveTitle.textContent = heading;
+    waveTitle.title = waveSpace(s.front.strength,largestWave)
+      ? "Each wave can deploy only as many units as there are open slots. The timer keeps running." : "";
+    waveTitle.classList.toggle("short-wave",!!waveTitle.title);
+  }
   for (let i = 0; i < us.length; i++) {
     const r = ultRows[i]; if (!r) continue;
     const cd = us[i].cooldown ?? 0, ult = ULTIMATES[us[i].id];
@@ -569,11 +582,12 @@ function renderForge(pairs:number) {
   if (forgeView) forgeEl.scrollIntoView?.({block:"nearest"});
 }
 function renderUlts(us: StateMsg["ultimates"]) {
-  ultsEl.replaceChildren(); ultRows.length = 0;
+  ultsEl.replaceChildren(); ultRows.length = 0; largestWave = 0;
   for (const act of us) {
     const ult = ULTIMATES[act.id];
     if (!ult) continue;
     const plan = myPlan(ult);
+    largestWave = Math.max(largestWave,plan?.count ?? 0);
     const el = document.createElement("div"); el.className = "ult";
     el.title = ult.pair.map(i=>ARTIFACTS[i].name).join(" + ") + (plan ? " · "+roleName(plan.unit) : "");
     el.innerHTML = `<span class="uico">${pairIcon(ult)}</span><span class="un">${plan ? waveName(plan) : ult.name}</span><span class="uc"><i></i></span><span class="us"></span>`;
@@ -1390,7 +1404,7 @@ function render(s: StateMsg, firing = false) {
     resetFog(s.seed, s.gridW, s.gridH);
     for (const e of unitViews.values()) e.holder.destroy({ children: true, context: true, style: true }); // new match → drop stale holders
     unitViews.clear();
-    resetForge(); lastForgeSig = ""; lastCardSig = ""; lastUltSig = ""; // new match → reset forge bench + force a fresh render
+    resetForge(); lastForgeSig = ""; lastCardSig = ""; lastUltSig = ""; lastCoverageSig = ""; // new match → reset forge bench + force a fresh render
   }
   renderFog(s); // unexplored = black · explored = dim memory · visible = bright
   // transient entities (rebuilt each state); units are persistent + interpolated, so don't wipe them

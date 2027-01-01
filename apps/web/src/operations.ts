@@ -1,3 +1,4 @@
+import {forceSummary} from "./deployment";
 import {incomingStrike} from "./incomingStrike";
 import {enemyHQ,homeContacts} from "./homeContacts";
 import {bridgeImpact,isolationPenalty,pushSupply,rallySupply,siteImpact} from "./supply";
@@ -5,7 +6,7 @@ import {flightHeight} from "./weapons";
 import {raidRisk} from "./raidRisk";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
-import {BOMB_COST,CAP,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -50,7 +51,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
     </div>
     <button id="op-enemy" aria-keyshortcuts="E" hidden></button>
-    <p id="op-units"></p><div id="reports"></div></div>
+    <p id="op-units" title="Mobile includes aircraft, engineers and disabled units. Defenses also use deployment slots."></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
     <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Click an incoming warning or press J to see the blast zone. The count includes your ground units, turrets and outposts currently inside it. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
@@ -411,7 +412,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       $("op-phase").textContent=op?(preview?"Preview · ":"")+op.title+"  "+(op.phase+1)+"/"+op.route.length:"Awaiting doctrine";
       $("op-path").textContent=op?(op.decoy?"Diversion · ":"")+[...op.stages.slice(op.phase),...op.queue].join(" / "):"";
     }
-    $("op-units").textContent=f.strength+"/"+CAP+" deployed · "+f.isolated+" isolated · "+cmd.lost+" lost";
+    $("op-units").textContent=forceSummary(s);
     $("reports").textContent=cmd.reports.slice(0,6).map(r=>timeCode(r.tick)+"  "+r.text).join("\n");
   }
   function receive(s:StateMsg){
