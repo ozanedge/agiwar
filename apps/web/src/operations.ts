@@ -5,7 +5,7 @@ import {incomingStrike} from "./incomingStrike";
 import {enemyHQ,homeContacts} from "./homeContacts";
 import {bridgeImpact,isolationPenalty,pushSupply,rallySupply,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
-import {raidRisk} from "./raidRisk";
+import {incomingRaid,raidDefense,raidRisk} from "./raidRisk";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
 import {previewOrder} from "./noRetreat";
@@ -65,7 +65,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Click an incoming warning or press J to see the blast zone. The count includes your ground units, turrets and outposts currently inside it. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage. The push preview shows supply at the enemy HQ and the fewest sites needed to reach it. Conditions can change along the way. View selects a site without issuing an order.</p>
-    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
+    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. A gold ! on a friendly site means no air cover along the bomber route. Check the site for details. Press J to view an incoming raid. Siege and barrage warnings take priority. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. When you have sight of the enemy HQ, click its health bar above the minimap or press E to look there. The nearby count in Operations includes your active units capable of damaging the HQ. They may still be out of range. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. A gold ring marks units following an active tactic. To end No retreat, choose Cancel field tactic on one of those friendly units. This keeps your rally in place. Double-click for a 30s Combat rally. Engineers seek neutral sites first, then join the rally. Shift-double-click or choose Rally everyone to bring them too. Switch to Combat rally here to keep the flag in place and restart its 30s timer. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
@@ -176,6 +176,13 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       c.beginPath();c.arc(salvo.x,salvo.y,WEAPONS[salvo.weapon].radius,0,Math.PI*2);
       c.globalAlpha=.22;c.fill();c.globalAlpha=.95;c.stroke();c.restore();
     }
+    const raid=incomingRaid(s);
+    if(raid){
+      c.save();
+      c.strokeStyle=red;c.lineWidth=large?3:5;
+      c.strokeRect(raid.site.x-24,raid.site.y-24,48,48);
+      c.restore();
+    }
     const {x,y,zoom}=camera();
     c.lineWidth=large?1:3;c.strokeStyle="#fff9";
     c.beginPath();
@@ -189,6 +196,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       const btn=node as HTMLButtonElement,a=s.outposts[i];
       btn.style.color=a?color(a.owner,s.you):s.front.bridges[i-8]?red:"#e6f8ff";
       btn.textContent=a?(a.ruinedUntil>s.tick?"Ruins":a.facility+(a.owner>=0&&!a.linked?" ×":"")):(i===8?"W Bridge":"E Bridge");
+      const defense=a&&raidDefense(s,a);
+      const detail=defense?.active?"Air raid inbound · "+defense.label:defense?.label;
+      btn.setAttribute("data-air",defense?.active?"inbound":defense&&!defense.covered?"open":"");
+      btn.title=detail??"";
+      btn.setAttribute("aria-label",detail?a.bonus.label+" · "+detail:btn.textContent);
       btn.setAttribute("aria-pressed",String(i===selected));
     });
   }
@@ -247,9 +259,14 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   function viewStrike(){
     if(!state||over||playing||$("doctrine")||$("standby"))return false;
     const alert=incomingStrike(state);
-    if(!alert)return false;
+    const raid=incomingRaid(state);
+    if(!alert&&!raid)return false;
     if(dialog.open)dialog.close();
     director(false);
+    if(!alert){
+      focus(raid!.site,1.36);
+      return true;
+    }
     // Fit the projected blast diameter and leave room for terrain and the countdown.
     const fit=Math.min(stage.clientWidth/(15*alert.radius),stage.clientHeight/(9*alert.radius));
     focus(alert.salvo,Math.max(.4,Math.min(1.36,fit)));
@@ -377,16 +394,22 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("support-view").textContent=group?"View "+group.count:"No targets";
     const op=preview??cmd.order;
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
-    const incoming=incomingStrike(s),showContacts=!!contacts&&!incoming&&!preview;
+    const incoming=incomingStrike(s)??incomingRaid(s),showContacts=!!contacts&&!incoming&&!preview;
     dispatch.classList.toggle("incoming",!!incoming);
     dispatch.classList.toggle("home-contact",showContacts);
     const heading=dispatch.querySelector("b")!,detail=dispatch.querySelector("span")!;
     mapAlert.hidden=!incoming;
     $("op-map-label").hidden=!!incoming;
     if(incoming){
-      heading.textContent="INCOMING · "+incoming.label.toUpperCase();
-      detail.textContent="Impact in "+incoming.seconds+"s · "+incoming.count+" in zone";
-      mapAlert.textContent="View "+incoming.label.toLowerCase()+" · "+incoming.seconds+"s · "+incoming.count+" in zone";
+      if("site" in incoming){
+        heading.textContent="AIR RAID · "+incoming.site.bonus.label.toUpperCase();
+        detail.textContent="Bomber arrives in "+incoming.seconds+"s";
+        mapAlert.textContent="View raid · "+incoming.site.bonus.label+" · "+incoming.seconds+"s";
+      }else{
+        heading.textContent="INCOMING · "+incoming.label.toUpperCase();
+        detail.textContent="Impact in "+incoming.seconds+"s · "+incoming.count+" in zone";
+        mapAlert.textContent="View "+incoming.label.toLowerCase()+" · "+incoming.seconds+"s · "+incoming.count+" in zone";
+      }
       mapAlert.title=dispatch.title=incoming.title;
       mapAlert.setAttribute("aria-label",incoming.title);
       dispatch.setAttribute("aria-label",incoming.title);
@@ -405,7 +428,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;
     bomb.hidden=!node;
     const danger=node&&node.owner!==p&&node.ruinedUntil<=s.tick?raidRisk(s,node):undefined;
-    $("op-risk").textContent=danger?"Raid risk · "+danger.warning+". "+danger.advice:"";
+    const defense=node&&raidDefense(s,node);
+    const risk=$("op-risk");
+    risk.classList.toggle("covered",!!defense?.covered);
+    risk.textContent=danger?"Raid risk · "+danger.warning+". "+danger.advice:
+      defense?(defense.active?"Air raid in "+defense.active.seconds+"s · ":"")+defense.label+". "+defense.advice:"";
     if(node){
       const ruined=node.ruinedUntil>s.tick;
       $("site-name").textContent=node.bonus.label+" · "+(ruined?"Ruins":node.owner<0?"Neutral":node.owner===p?"Friendly":"Hostile");

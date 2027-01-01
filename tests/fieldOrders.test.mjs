@@ -70,6 +70,10 @@ test("post ownership, raid availability and bridge control are checked against t
   assert.equal(describe(s,t),null,"a captured site must invalidate the previous order menu");
   assert.equal(choice(s,pick(s,a),"shield").action.action,"defend");
   assert.equal(choice(s,pick(s,a),"plane"),undefined);
+  assert.equal(choice(s,pick(s,a),"shield").hint,"No air cover");
+  s.units=[{unit:"rocket",x:a.x+24,y:a.y,hp:1,owner:s.you}];
+  assert.match(choice(s,pick(s,a),"shield").hint,/Air cover/);
+  s.units=[];
   const west=pick(s,bridge(0));
   assert.ok(choice(s,west,"blast").blocked);
   s.units=[{...bridge(0),owner:0,unit:"jet"}];

@@ -6,7 +6,7 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from "./shared/units";
   export * from "./server/src/sim";
   export {strike,beforeTick} from "./server/src/campaign";
-  export {raidRisk} from "./apps/web/src/raidRisk";
+  export {raidRisk,raidDefense,incomingRaid} from "./apps/web/src/raidRisk";
   export {RAID_TICKS,hq} from "./shared/front";
   export {flightHeight} from "./apps/web/src/weapons";
   export {recordImpact} from "./apps/web/src/warfx";
@@ -107,6 +107,9 @@ test("all launcher types also intercept strategic raids without bomb damage",()=
     assert.equal(api.strike(g,0,0),"");
     const f=g.front.flights[0];
     g.units.push({unit:kind,owner:1,hp:1,x:(post.x+f.origin.x)/2,y:(post.y+f.origin.y)/2});
+    const defender={you:1,tick:0,front:g.front,...api.computeVisibleState(g,1)};
+    assert.equal(api.raidDefense(defender,post).covered,true,kind);
+    assert.equal(api.incomingRaid(defender).seconds,"4.0");
     for(g.tick=1;g.tick<=40;g.tick++)api.beforeTick(g);
     assert.equal(f.battery?.unit,kind);
     assert.ok(f.stopped);
@@ -122,10 +125,14 @@ test("public radar forecasts match bomber interception across all targets and bo
     assert.equal(radars.length,2);
     radars.forEach((a,j)=>Object.assign(a,{owner:1-you,linked:!!(mask&(1<<j))}));
     g.players[you].resources=500;
+    const post=g.outposts[i];
+    post.owner=1-you;
+    const cover=api.raidDefense({you:1-you,tick:g.tick,front:g.front,...api.computeVisibleState(g,1-you)},post);
     const hint=api.raidRisk({you,tick:g.tick,...api.computeVisibleState(g,you)},g.outposts[i]);
     assert.equal(api.strike(g,you,i),"");
     const f=g.front.flights[0];
     for(g.tick=1;g.tick<=api.RAID_TICKS;g.tick++)api.beforeTick(g);
+    assert.equal(cover.covered,f.stopped,"defender sees current radar coverage");
     assert.equal(!!hint,f.stopped,`seat ${you} radar ${mask} target ${i}`);
   }
 });
@@ -143,5 +150,43 @@ test("a hidden flak tower can still stop a raid without being exposed by the war
     const f=g.front.flights[0];
     for(g.tick=1;g.tick<=api.RAID_TICKS;g.tick++)api.beforeTick(g);
     assert.equal(f.battery?.unit,"flakTower");
+  }
+});
+
+test("an inbound bomber can only be stopped on the remaining route",()=>{
+  for(const you of [0,1]){
+    const outposts=structuredClone(game.outposts),site=outposts[you?0:7];
+    site.owner=you;
+    const origin=api.hq(1-you),flight={origin,owner:1-you,x:site.x,y:site.y,start:10,end:50,stopped:false};
+    const guard={unit:"rocket",hp:1,owner:you,...origin};
+    const view={you,tick:10,units:[guard],outposts,front:{flights:[flight]}};
+    const cover=()=>api.raidDefense(view,site);
+    const alert=()=>api.incomingRaid(view);
+    assert.equal(cover().covered,true);
+    view.tick=35;
+    assert.equal(cover().covered,false,"bomber has passed this launcher");
+    assert.equal(alert().seconds,"1.5");
+    Object.assign(guard,{x:site.x,y:site.y,disabledUntil:51});
+    assert.equal(cover().covered,false);
+    guard.disabledUntil=50;
+    assert.equal(cover().covered,true,"recovers on the final flight tick");
+    guard.hp=0;
+    assert.equal(cover().covered,false);
+    guard.hp=1;guard.owner=1-you;
+    assert.equal(cover().covered,false,"enemy fire cannot intercept its own bomber");
+    for(const tick of [9,50,53]){
+      view.tick=tick;
+      assert.equal(alert(),undefined);
+    }
+    view.tick=49;
+    assert.equal(alert().seconds,"0.1");
+    for(const change of [{owner:you},{shell:true},{stopped:true}]){
+      view.front.flights=[{...flight,...change}];
+      assert.equal(alert(),undefined);
+    }
+    view.front.flights=[flight];
+    site.owner=-1;
+    assert.equal(alert(),undefined);
+    assert.equal(cover(),undefined);
   }
 });
