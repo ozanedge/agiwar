@@ -1,0 +1,18 @@
+#edit-attack{flex:none;min-height:36px;font:600 14px system-ui;color:var(--accent)}
+.in-replay #edit-attack{display:none}
+#attack-training{width:min(430px,94vw);max-height:92dvh;overflow:auto;background:#091d22;color:#e6f5f5;border:1px solid #407c7e;border-radius:14px;padding:clamp(12px,3vw,22px);font:16px/1.4 system-ui;box-shadow:0 20px 64px #0008}
+#attack-training::backdrop{background:#001017a8}
+#attack-training h2{font-size:22px;margin:0;color:var(--accent)}
+#attack-training p{margin:8px 0 12px;color:#c0d9d9}
+#attack-training .training-budget{margin:2px 0;color:#ffcb80;font-weight:650}
+#attack-training button{font-size:14px;min-height:44px;border-radius:7px}
+#attack-training button:focus-visible{outline:2px solid white;outline-offset:2px}
+.training-options{display:grid;gap:6px}
+.training-options button{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px;padding:8px 12px}
+.training-options small{display:block;color:#aecbcd;font-size:13px}
+.training-options b{font:600 14px ui-monospace,monospace;white-space:nowrap}
+#attack-training button[aria-pressed=true]{border-color:#43c4af;background:#113d3e}
+.training-options button[aria-pressed=true] b{color:var(--accent)}
+#attack-training footer{display:flex;flex-wrap:wrap;gap:6px}
+#attack-training footer button{flex:auto;font-weight:600}
+#attack-training .training-apply{color:#032727;background:var(--accent)}
