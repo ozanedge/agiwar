@@ -91,7 +91,8 @@ export function stubAdvise(prompt: string, base?: { attack: number; intel: numbe
   const lines = prompt.split("\n").map((s) => s.replace(/^[•\-\s]+/, "").trim()).filter(Boolean);
   const latest = (lines[lines.length - 1] ?? "").toLowerCase();
   const has = (...ws: string[]) => ws.some((w) => latest.includes(w));
-  const hard = has("all ", "only", "everything", "100%", "full", "max", "pure", "nothing but", "!!"); // "go all-in" intent
+  // "small", "wall" and "carefully" must not trigger an all-in budget.
+  const hard = /\ball(?=\s|[-‐‑–](?:in|out)\b)|\b(?:only|everything|full(?:y)?|max(?:imum|imi[sz]\w*)?|pure(?:ly)?|nothing\s+but)\b|100\s*%|!!/.test(latest);
   // budget split — start from the chosen ARMY DOCTRINE's profile (so each doctrine yields a drastically
   // different economy even offline), then let an explicit player order below override it.
   let b = base ? { ...base } : { attack: 30, intel: 12, defense: 15, builder: 10, turret: 10 };
