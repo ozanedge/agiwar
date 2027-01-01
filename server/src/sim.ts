@@ -5,7 +5,7 @@ import {beforeTick,afterTick,destination} from "./campaign.js";
 // (unitId, tick) so a match is fully reproducible and replayable.
 import type { Research, Outpost, OutpostBonusKind, BehaviorSpec, BaseState, Camp, DoctrineId, FieldGeneral, Shot, Death, UnitState, ArtifactDrop, UltimateFx } from "../../shared/types.js";
 import { PRESET_PROMPTS, PRESET_SPECS, clampSpec } from "../../shared/spec.js";
-import { UNIT_STATS, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
+import { UNIT_STATS, disabledTicksLeft, UnitType, FACTION_EXTRA_UNIT, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, UNIT_HP_MULT, bonusFrac, OUTPOST_LEVELS, targetClass, effectiveness, firesRockets, JET_WINGSPAN, footprintOf, occLayerOf, type Faction, type CampRole, FACTION_ROLE_UNIT, FACTION_TURRET, trainableFor } from "../../shared/units.js";
 import { terrainAt, heightAt, highGroundBonus } from "../../shared/terrain.js";
 import { modsFor, budgetFor, armyFor, unitCost, unitHpFactor, unitSpeedFactor, type ArmyMods } from "../../shared/doctrine.js";
 import { FORGE_SPLASH, forgePlan, type ForgePlan } from "../../shared/armory.js";
@@ -458,7 +458,7 @@ function harvestDrops(g: GameState): void {
   for (let i = g.drops.length - 1; i >= 0; i--) {
     const d = g.drops[i], base = g.bases[d.owner];
     const inRange = cheb(base.x, base.y, d.x, d.y) <= DROP_MAX + 4 * GRID_SCALE
-      || g.units.some((u) => u.owner === d.owner && u.hp > 0 && cheb(u.x, u.y, d.x, d.y) <= HARVEST_RADIUS);
+      || g.units.some((u) => u.owner === d.owner && u.hp > 0 && !disabledTicksLeft(u,g.tick) && cheb(u.x, u.y, d.x, d.y) <= HARVEST_RADIUS);
     if (!inRange) { d.harvestAt = 0; continue; } // wandered off — reset the pickup
     if (d.harvestAt === 0) d.harvestAt = g.tick + HARVEST_TICKS; // start the pickup
     else if (g.tick >= d.harvestAt) { g.players[d.owner].artifacts[d.type]++; g.drops.splice(i, 1); }
@@ -536,7 +536,7 @@ function fireUltimates(g: GameState): void {
       if (!tgt) continue;
       for (const e of g.units) if (e.owner !== pi && e.hp > 0 && cheb(e.x, e.y, tgt.x, tgt.y) <= eff.radius) {
         if (eff.damage) e.hp -= eff.damage;
-        if (eff.disableTicks) e.disabledUntil = g.tick + eff.disableTicks;
+        if (eff.disableTicks) e.disabledUntil = Math.max(e.disabledUntil ?? 0,g.tick + eff.disableTicks);
         if (eff.pull) { const nx = e.x + sign(tgt.x - e.x) * GRID_SCALE, ny = e.y + sign(tgt.y - e.y) * GRID_SCALE; if (passable(g, nx, ny)) { e.x = nx; e.y = ny; } }
       }
       g.ufx.push({ kind: ult.fx, x: tgt.x, y: tgt.y, owner: pi });
@@ -646,7 +646,7 @@ function placeUnit(u: UnitState, nx: number, ny: number) {
 // cell straight away from its deepest overlap. Deterministic: the mobile/newer unit of a pair yields.
 function separate(g: GameState) {
   for (const u of g.units) {
-    if (u.hp <= 0 || UNIT_STATS[u.unit].stationary || layerOf(u) < 0 || (u.disabledUntil ?? 0) > g.tick) continue;
+    if (u.hp <= 0 || UNIT_STATS[u.unit].stationary || layerOf(u) < 0 || disabledTicksLeft(u,g.tick)) continue;
     let worst = 0, wx = 0, wy = 0;
     forNeighbors(u, u.x, u.y, (o, need) => {
       if (!UNIT_STATS[o.unit].stationary && o.id > u.id) return; // the other one yields this pair
@@ -922,7 +922,7 @@ const airstripOf = (g: GameState, owner: number) => {
 };
 
 function decide(g: GameState, u: UnitState) {
-  if ((u.disabledUntil ?? 0) > g.tick) return; // frozen by a Stasis Field — can't move or fire
+  if (disabledTicksLeft(u,g.tick)) return; // Cannot move or fire during a disable.
   if(u.hp<=0)return;
   const stats = UNIT_STATS[u.unit];
   const period = (n: number) => Math.max(1, Math.round(n * SPEED_MULT));

@@ -1,6 +1,6 @@
 import {flightHeight} from "./weapons";
 import {raidCamera} from "./airraid";
-import {WEAPONS,RELOAD_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
+import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
 import {BOMB_COST,CAP,DEMO_COST,benefit,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
@@ -33,6 +33,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
     <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
+    <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>

@@ -4,6 +4,7 @@ import {targetClass, UNIT_STATS} from "./units.js";
 
 // Deadlines in simulation ticks. Both weapons use one launcher per side.
 export const RELOAD_TICKS = 600;
+export const DISABLE_TICKS = 150; // 15 seconds after the most recent impact
 export const WEAPONS = {
   cluster: {
     name:"Cluster barrage", specialty:"Infantry", cost:300, radius:64,

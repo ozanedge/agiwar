@@ -1,6 +1,11 @@
 // Unit types — orthogonal to doctrine. A unit's TYPE sets its stats (hp/speed/damage/cost/range);
 // its CAMP (doctrine) sets its behavior. You pick both when you create a troop.
-import type { OutpostBonusKind } from "./types.js";
+import type { OutpostBonusKind, UnitState } from "./types.js";
+
+// The unit is operational again on the deadline tick, including after a reload.
+export function disabledTicksLeft(u:UnitState, tick:number) {
+  return Math.max(0,(u.disabledUntil ?? 0)-tick);
+}
 export type UnitType =
   | "flakTrooper" | "marksman" | "laserTrooper" | "flakTank"
   | "flakTower" | "arcTower" | "railTower" | "siegeTower"

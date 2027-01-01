@@ -65,6 +65,8 @@ Right-click or hold near a group of enemies. Hover or focus a weapon to preview 
 
 These two weapons share a 60-second reload per player. Each wave checks current positions, deals full damage near the center and tapers to 35% at the edge. Friendly forces, aircraft and headquarters are safe from fire support. The existing air raid has a separate cooldown.
 
+Surviving enemy ground units and turrets are disabled for **15 seconds after the last hit**. Each barrage wave refreshes the timer. While the countdown runs, they cannot move, fire, intercept bombers, capture or contest outposts, or provide bridge demolition control. Send in reinforcements before they recover. Fixed map facilities still take normal strike damage.
+
 Forged Wraiths and stealth bombers, flamethrower squads, artillery crawlers and siege batteries also deal splash damage on direct ground hits. Nearby enemies take up to 65% of the weapon's damage, adjusted for each target's class. Direct rocket hits on aircraft still down one aircraft.
 
 ## Battlefield controls

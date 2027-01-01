@@ -1,9 +1,9 @@
 import type {GameState} from "./sim";
-import {WEAPONS, RELOAD_TICKS, blastScale, contacts, groundClass, lastImpact, type Aim} from "../../shared/fireSupport";
+import {WEAPONS, RELOAD_TICKS, DISABLE_TICKS, blastScale, contacts, groundClass, lastImpact, type Aim} from "../../shared/fireSupport";
 import type {Point,Intel,Order} from "../../shared/front";
 import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
-import {UNIT_STATS,canTargetAir} from "../../shared/units";
+import {UNIT_STATS,canTargetAir,disabledTicksLeft} from "../../shared/units";
 
 export function report(g:GameState,p:number,at:Point,text:string,weight=1) {
   const list=g.front.commands[p].reports;
@@ -50,7 +50,7 @@ export function issue(g:GameState,p:number,seen:UnitState[],text="",focus=-1){
 export function demolish(g:GameState,p:number,lane:number) {
   if(lane!==0&&lane!==1)return "Select a bridge.";
   if(g.front.bridges[lane])return "Bridge already down.";
-  if(!controlsBridge(g.outposts,g.units,p,lane))
+  if(!controlsBridge(g.outposts,g.units,p,lane,g.tick))
     return "Control a connected bridgehead or move ground troops within 64 cells.";
   if(g.players[p].resources<DEMO_COST)return "Insufficient funds for demolition.";
   g.players[p].resources-=DEMO_COST;
@@ -104,7 +104,12 @@ function resolveSalvos(g:GameState){
     for(const u of g.units){
       if(u.owner===s.owner||u.hp<=0)continue;
       const kind=groundClass(u);
-      if(kind!=="air")u.hp-=w[kind]*blastScale(s,u,w.radius);
+      if(kind==="air")continue;
+      const scale=blastScale(s,u,w.radius);
+      if(!scale)continue;
+      u.hp-=w[kind]*scale;
+      // Refresh on each wave. Never stack durations or shorten a longer disable.
+      if(u.hp>0)u.disabledUntil=Math.max(u.disabledUntil??0,g.tick+DISABLE_TICKS);
     }
     for(const a of g.outposts)if(a.owner===1-s.owner&&a.hp>0)
       a.hp-=w.building*blastScale(s,a,w.radius);
@@ -137,7 +142,7 @@ function ordnance(g:GameState){
     const at=flyingAt(flight,g.tick);
     if(!flight.stopped&&!flight.shell){
       const battery=g.outposts.find(a=>a.owner===1-flight.owner&&a.linked&&a.facility==="Radar"&&dist(a,at)<114)
-        ??g.units.find(u=>u.owner!==flight.owner&&u.hp>0&&canTargetAir(u.unit)&&dist(at,u)<45);
+        ??g.units.find(u=>u.owner!==flight.owner&&u.hp>0&&!disabledTicksLeft(u,g.tick)&&canTargetAir(u.unit)&&dist(at,u)<45);
       if(battery){
         flight.stopped=true;
         flight.battery={x:battery.x,y:battery.y,unit:"unit" in battery?battery.unit:undefined};
@@ -265,7 +270,7 @@ export function afterTick(g:GameState,visible:(p:number)=>UnitState[]){
     if(a.ruinedUntil>g.tick)continue;
     if(a.owner!==-1)continue;
     a.hp=a.maxHp;
-    const near=g.units.filter(u=>!UNIT_STATS[u.unit].building&&!UNIT_STATS[u.unit].flying&&dist(u,a)<=18);
+    const near=g.units.filter(u=>!UNIT_STATS[u.unit].building&&!UNIT_STATS[u.unit].flying&&dist(u,a)<=18&&!disabledTicksLeft(u,g.tick));
     const p=near[0]?.owner;
     if(p==null||near.some(u=>u.owner!==p)){
       a.capProgress=Math.max(0,a.capProgress-.006);if(!a.capProgress)a.capOwner=-1;continue;

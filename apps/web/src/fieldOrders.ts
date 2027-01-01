@@ -1,8 +1,8 @@
 import {forgePlan} from "../../../shared/armory";
-import {contacts,WEAPONS} from "../../../shared/fireSupport";
+import {contacts,DISABLE_TICKS,WEAPONS} from "../../../shared/fireSupport";
 import {unitCost} from "../../../shared/doctrine";
 import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, controlsBridge, dist, flank, type Point} from "../../../shared/front";
-import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, roleName} from "../../../shared/units";
+import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, disabledTicksLeft, roleName} from "../../../shared/units";
 import {elevationAt, isPassable} from "../../../shared/terrain";
 import type {BaseState, ClientMsg, Outpost, StateMsg} from "../../../shared/types";
 import {flightHeight} from "./weapons";
@@ -99,6 +99,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const forged=u.forgeId ? forgePlan(u.forgeId,s.armies?.[u.owner],s.factions?.[u.owner] ?? s.faction) : undefined;
       title=forged?.name ?? UNIT_STATS[u.unit].label;tone=side(u.owner);
       status=tone+" · "+Math.ceil(u.hp)+" / "+u.maxHp+" HP · "+roleName(u.unit);
+      const remaining=disabledTicksLeft(u,s.tick);
+      if(remaining)status="Disabled "+Math.ceil(remaining/10)+"s · "+status;
       const selected=pinned===u.id;
       rows.push({label:selected?"Unpin unit":"Inspect unit",icon:"inspect",action:{type:"inspect",id:selected?null:u.id}});
       rally(u.owner===p?"Rally reinforcements":"Rally at enemy position");
@@ -123,7 +125,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       status=down?"Reopens in "+Math.ceil(down/10)+"s":"Crossing open";
       if(!down)rally("Rally at bridge");
       rows.push({label:"Demolish bridge",icon:"blast",detail:DEMO_COST+" cr",action:front("demolish",t.index),
-        blocked:down?"Bridge down":!controlsBridge(s.outposts,s.units,p,t.index)?"Move ground troops closer":funds(DEMO_COST)});
+        blocked:down?"Bridge down":!controlsBridge(s.outposts,s.units,p,t.index,s.tick)?"Move active troops closer":funds(DEMO_COST)});
       map(8+t.index);
       break;
     }
@@ -154,7 +156,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
     const count=n.infantry+n.armor+n.building;
     const wait=(cmd.nextSalvo??0)-s.tick;
     rows.push({label:w.name,icon:weapon,detail:w.cost+" cr",action:{type:"fireSupport",weapon,x,y},
-      hint:w.specialty+" · "+(weapon==="cluster"?n.infantry:n.armor+n.building)+" in zone",
+      hint:w.specialty+" · "+(weapon==="cluster"?n.infantry:n.armor+n.building)+" in zone · "+DISABLE_TICKS/10+"s disable",
       blocked:wait>0?"Reloading · "+Math.ceil(wait/10)+"s":!count?"No ground targets in sight":funds(w.cost)});
   }
   if(s.rally)rows.push({label:"Cancel rally",icon:"resume",action:front("cancelRally")});
