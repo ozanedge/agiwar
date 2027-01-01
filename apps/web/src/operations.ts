@@ -9,6 +9,13 @@ import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
 import "./operations.css";
 
 const $=(id:string)=>document.getElementById(id)!;
+const activeRally=(s:StateMsg)=>s.rally&&s.rally.until>s.tick?s.rally:null;
+function rallyLabel(s:StateMsg,flag:NonNullable<StateMsg["rally"]>){
+  const own=dist(flag,hq(s.you))===0,enemy=dist(flag,hq(1-s.you))===0;
+  const target=own?"our HQ":enemy?"enemy HQ":flag.x+" / "+flag.y;
+  const name=flag.supply?(own?"Guard ":enemy?"Push ":"Combat rally · "):"Rally everyone · ";
+  return name+target+" · "+Math.ceil((flag.until-s.tick)/10)+"s";
+}
 type Camera={x:number;y:number;zoom:number};
 export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=>Camera,move:(c:Camera)=>void,replayFrame:(s:StateMsg,seek:boolean)=>void){
   const fx=warFX(stage);
@@ -30,6 +37,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div class="ops-part"><h3>Field command</h3><div class="ops-row" id="leadership"><button>Mercer</button><button>Reyes</button><button>Vance</button></div>
     <p id="op-style"></p><div id="op-phase"></div><p id="op-path"></p>
     <div class="ops-row"><button id="op-flank">Feint & flank</button><button id="op-cut">Cut supply</button><button id="op-auto">Auto</button></div>
+    <div class="ops-rally">
+      <strong>Combat rally · 30s</strong>
+      <div class="ops-row"><button id="op-guard">Guard our HQ</button><button id="op-push">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
+      <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
+    </div>
     <p id="op-units"></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
@@ -37,7 +49,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -111,7 +123,15 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     c.stroke();
     if(large){
       drawSupplyLines(c,s);
-      drawOrders(c,s,preview??s.front.command.order);
+      // A rally supersedes the field order. The preview still shows a draft route.
+      const flag=activeRally(s);
+      if(!flag||preview)drawOrders(c,s,preview??s.front.command.order);
+      else {
+        c.save();
+        c.strokeStyle=gold;c.lineWidth=3;
+        c.beginPath();c.arc(flag.x,flag.y,18,0,2*Math.PI);c.stroke();
+        c.restore();
+      }
     }
     for(const a of s.outposts){
       c.fillStyle=color(a.owner,s.you);
@@ -235,6 +255,13 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   $("op-bomb").onclick=()=>{action("strike");update();};
   dialog.addEventListener("close",()=>{if(pendingRaid==="map")pendingRaid=null;});
   $("op-auto").onclick=()=>action("auto");
+  function rallyHQ(home:boolean){
+    if(!state)return;
+    send({type:"setRally",...hq(home?state.you:1-state.you),supply:true});
+  }
+  $("op-guard").onclick=()=>rallyHQ(true);
+  $("op-push").onclick=()=>rallyHQ(false);
+  $("op-cancel").onclick=()=>send({type:"front",action:"cancelRally",index:0});
   $("op-see").onclick=()=>{
     if(!state)return;
     director(false);focus(state.outposts[selected]??bridge(selected-8));dialog.close();
@@ -259,7 +286,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
     const op=preview??cmd.order;
     $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
-    const rally=s.rally&&(s.rally.supply?"Combat rally":"Rally")+" · "+Math.ceil((s.rally.until-s.tick)/10)+"s";
+    const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
     $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
     const incoming=f.salvos?.find(a=>a.owner!==p&&lastImpact(a)>s.tick);
     $("dispatch").classList.toggle("incoming",!!incoming);
@@ -297,8 +324,18 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     }
     for(const b of $("leadership").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.textContent===cmd.leader));
     $("op-style").textContent=leaders[cmd.leader];
-    $("op-phase").textContent=op?(preview?"Preview · ":"")+op.title+"  "+(op.phase+1)+"/"+op.route.length:"Awaiting doctrine";
-    $("op-path").textContent=op?(op.decoy?"Diversion · ":"")+[...op.stages.slice(op.phase),...op.queue].join(" / "):"";
+    for(const [id,owner] of [["op-guard",p],["op-push",1-p]] as const){
+      $(id).setAttribute("aria-pressed",String(!!flag?.supply&&dist(flag,hq(owner))===0));
+    }
+    ($("op-cancel") as HTMLButtonElement).disabled=!flag;
+    $("op-rally-hint").textContent=flag?.supply&&[0,1].some(owner=>dist(flag,hq(owner))===0)?"Select the same HQ to refresh the timer.":"Engineers keep capturing neutral sites.";
+    if(rally&&!preview){
+      $("op-phase").textContent=rally;
+      $("op-path").textContent=flag?.supply?"Engineers stay on supply duty.":"All camps are moving to the flag.";
+    }else{
+      $("op-phase").textContent=op?(preview?"Preview · ":"")+op.title+"  "+(op.phase+1)+"/"+op.route.length:"Awaiting doctrine";
+      $("op-path").textContent=op?(op.decoy?"Diversion · ":"")+[...op.stages.slice(op.phase),...op.queue].join(" / "):"";
+    }
     $("op-units").textContent=f.strength+"/"+CAP+" deployed · "+f.isolated+" isolated · "+cmd.lost+" lost";
     $("reports").textContent=cmd.reports.slice(0,6).map(r=>timeCode(r.tick)+"  "+r.text).join("\n");
   }

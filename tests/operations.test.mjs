@@ -89,6 +89,35 @@ test("operations controls issue real commands and the timeline seeks recorded st
       {type:"command",text:"Feint east, then flank west with tanks and attack HQ",maneuver:true},
       {type:"command",text:"Cut enemy supply lines",maneuver:true}
     ]);
+    // A live rally overrides the operation until it expires or is cancelled.
+    const atlas=get("atlas").strokes;
+    atlas.clear();
+    ctrl.receive({...structuredClone(s),rally:{x:260,y:780,until:300,supply:true}});
+    assert.match(get("op-phase").textContent,/Guard our HQ.*30s/);
+    assert.match(get("op-path").textContent,/Engineers/);
+    assert.ok(!atlas.has("#f0efff")&&!atlas.has("#cda2ff"),"stale routes are hidden during a rally");
+    assert.equal(get("op-cancel").disabled,false);
+    assert.equal(get("op-guard")["aria-pressed"],"true");
+    assert.equal(get("op-push")["aria-pressed"],"false");
+    assert.ok(atlas.has("#ffca67"),"a gold marker replaces the previous route");
+    get("op-cancel").click();
+    assert.deepEqual(commands.at(-1),{type:"front",action:"cancelRally",index:0});
+    for(const you of [0,1]){
+      const home=you?20:780,away=800-home;
+      ctrl.receive({...structuredClone(s),you,rally:{x:260,y:away,until:186,supply:true}});
+      assert.match(get("op-phase").textContent,/Push enemy HQ.*19s/);
+      get("op-guard").click();get("op-push").click();
+      assert.deepEqual(commands.slice(-2),[
+        {type:"setRally",x:260,y:home,supply:true},
+        {type:"setRally",x:260,y:away,supply:true}
+      ]);
+    }
+    ctrl.receive({...structuredClone(s),rally:{x:123,y:456,until:8}});
+    assert.match(get("op-phase").textContent,/Rally everyone.*123.*456.*1s/);
+    assert.doesNotMatch(get("op-path").textContent,/keep capturing/);
+    ctrl.receive({...structuredClone(s),rally:{x:260,y:780,until:0,supply:true}});
+    assert.equal(get("op-cancel").disabled,true);
+    assert.ok(atlas.has("#f0efff")&&atlas.has("#cda2ff"),"the operation returns when a rally expires");
     const launched=structuredClone(s);
     launched.tick=2;
     launched.front.flights.push({origin:{x:260,y:780},x:378,y:144,owner:0,start:1,end:81,stopped:false});
