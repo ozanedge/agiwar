@@ -7,7 +7,7 @@ import { drawRadar } from "./radar";
 import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
 import {fieldMenu} from "./fieldMenu";
-import {fieldOrders,groundCell,targetAt} from "./fieldOrders";
+import {fieldOrders,groundCell,retreatLabel,targetAt} from "./fieldOrders";
 import {commandFor,type Point} from "../../../shared/front";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
@@ -2619,6 +2619,7 @@ function updateReadout() {
   }).join("");
 
   const disabled = disabledTicksLeft(u,s.tick);
+  const condition = disabled ? "Disabled · "+Math.ceil(disabled/10)+"s" : retreatLabel(s,u);
   const doctrine = u.camp
     ? (() => { const overridden = u.overrideUntil > s.tick; return `<span class="uc-doc ${DOCTRINE_CLASS[u.camp]}">${u.camp}</span>` + (overridden ? `<span class="uc-ovr">⚡ ${u.overrideLabel} · ${Math.ceil((u.overrideUntil - s.tick) / 10)}s</span>` : `<span class="sub"> native</span>`); })()
     : `<span class="uc-doc bld">building</span><span class="sub"> stationary</span>`;
@@ -2636,7 +2637,7 @@ function updateReadout() {
     `<div class="uc-hd"><span class="uc-name">${forged?.name ?? st.label}</span><span class="uc-id">#${u.id}</span>` +
     `<span class="uc-badge" style="color:${teamCol};border-color:${teamCol}">${mine ? "YOURS" : "ENEMY"}</span>` +
     `${pinned ? `<span class="uc-pin">📌 pinned</span>` : ""}</div>` +
-    `<div class="uc-doctrine">${disabled ? `<span class="uc-ovr">Disabled · ${Math.ceil(disabled/10)}s</span>` : doctrine}</div>` +
+    `<div class="uc-doctrine">${condition ? `<span class="uc-ovr">${condition}</span>` : doctrine}</div>` +
     `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${Math.ceil(u.hp)} / ${u.maxHp} HP</span></div>` +
     `<div class="uc-role">${roleName(u.unit)}<span>${chassis}</span></div>` +
     (u.forgeId && FORGE_SPLASH[u.unit] ? `<div class="sub">Ground splash · ${FORGE_SPLASH[u.unit]} cell radius</div>` : "") +

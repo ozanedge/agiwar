@@ -5,6 +5,8 @@ import {build} from "esbuild";
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from "./shared/units";
   export * from "./server/src/sim";
+  export {session} from "./server/src/session";
+  export {checkpoint} from "./server/src/index";
 `},bundle:true,format:"esm",define:{"process.env":"{}"},write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const map=api.newGame(42,135);
@@ -174,4 +176,101 @@ test("a long blocked route opens after one disabled unit leaves the formation",(
   g.units=g.units.filter(u=>u!==line[2]);
   for(let i=0;i<40;i++)tick(g);
   assert.ok(mover.x>275);
+});
+
+// Reproduce a wounded formation closing all eight adjacent steps at HQ.
+function jam(owner,disabled=false) {
+  const g=arena(), home=g.bases[owner], away=g.bases[1-owner];
+  g.players[0].rally=null;
+  g.players[owner].rally={x:away.x,y:away.y,until:1000,supply:true};
+  g.players[owner].camps.find(c=>c.id==="aggressive").spec.retreatHealthPct=.25;
+  const recruit=add(g,"gunner",home.x,home.y,1,false,owner);
+  const allies=[[2,0],[-2,0],[0,-2],[0,2]].map(([x,y])=>{
+    const ally=add(g,"gunner",home.x+x,home.y+y,1,false,owner);
+    ally.hp=1;
+    if(disabled)ally.disabledUntil=150;
+    return ally;
+  });
+  return {g,home,recruit,allies};
+}
+for(const owner of [0,1]){
+  test("a recruit can leave a sealed HQ without pushing through wounded allies on side "+owner,()=>{
+    const {g,home,recruit,allies}=jam(owner);
+    for(let i=0;i<90;i++)tick(g);
+    assert.ok((recruit.y-home.y)*(owner?1:-1)>14,"reinforcement stayed inside the pocket");
+    assert.ok(allies.every(u=>u.hp===1));
+    assert.ok(allies.some(u=>(u.y-home.y)*(owner?1:-1)<-4));
+  });
+
+  test("disabled allies stay in place until the full 15 seconds have elapsed on side "+owner,()=>{
+    const {g,home,recruit,allies}=jam(owner,true);
+    const original=allies.map(u=>[u.x,u.y]);
+    for(let i=0;i<149;i++)tick(g);
+    assert.deepEqual(allies.map(u=>[u.x,u.y]),original);
+    assert.deepEqual([recruit.x,recruit.y],[home.x,home.y]);
+    for(let i=0;i<90;i++)tick(g);
+    assert.ok((recruit.y-home.y)*(owner?1:-1)>14);
+  });
+}
+test("an open training lane needs no help from wounded allies",()=>{
+  const {g,allies,recruit,home}=jam(0);
+  const front=allies.find(u=>u.y<home.y);
+  g.units=g.units.filter(u=>u!==front);
+  const back=allies.filter(u=>u!==front);
+  const original=back.map(u=>[u.x,u.y]);
+  for(let i=0;i<60;i++)tick(g);
+  assert.ok(recruit.y<home.y-14);
+  assert.deepEqual(back.map(u=>[u.x,u.y]),original);
+});
+test("a saved game resumes a blocked HQ exit without losing the retreat or revealing routing state",async()=>{
+  const {g,allies,recruit}=jam(1);
+  const match=api.session(42,10000,0,true,()=>{});
+  await match.local({type:"chooseArmyDoctrine",id:"citadel"});
+  match.room.game=g;
+  for(let i=0;i<60&&!allies.some(u=>u.clearingHQ);i++)tick(g);
+  assert.ok(allies.some(u=>u.clearingHQ));
+  const saved=JSON.parse(JSON.stringify(api.checkpoint(match.room)));
+  const restored=api.session(42,10000,0,true,()=>{},saved).room.game;
+  assert.ok(restored.units.some(u=>u.clearingHQ));
+  assert.ok(api.computeVisibleState(restored,1).units.every(u=>!("clearingHQ" in u)));
+  const positions=s=>s.units.map(u=>[u.id,u.x,u.y,u.hp,u.clearingHQ]);
+  for(let i=0;i<45;i++){tick(g);tick(restored);assert.deepEqual(positions(g),positions(restored));}
+  assert.ok(recruit.y>g.bases[1].y+14);
+});
+
+test("an HQ jam cannot redirect active fighters, builders or turrets",()=>{
+  const {g,allies}=jam(0);
+  allies[0].camp="builder";
+  allies[1].hp=allies[1].maxHp;
+  allies[2].unit="turret";
+  allies[2].x=g.bases[0].x;
+  allies[2].y=g.bases[0].y-4;
+  allies[3].disabledUntil=150;
+  for(let i=0;i<24;i++)tick(g);
+  assert.ok(allies.every(u=>!u.clearingHQ));
+});
+test("retreat status follows the active threshold and stays private even in sight",()=>{
+  const {g,allies}=jam(0);
+  const u=allies[0];
+  add(g,"gunner",u.x+7,u.y,1,false,1);
+  const view=p=>api.computeVisibleState(g,p).units.find(v=>v.id===u.id);
+  assert.equal(view(0).retreating,true);
+  assert.ok(view(1));
+  assert.equal(view(1).retreating,undefined);
+  api.applyFieldOrder(g,0,"push","all",40,"push");
+  assert.equal(view(0).retreating,undefined);
+  api.clearFieldOrder(g,0);
+  assert.equal(view(0).retreating,true);
+  u.disabledUntil=g.tick+150;
+  assert.equal(view(0).retreating,undefined);
+  u.disabledUntil=undefined;
+  u.hp=u.maxHp*.25;
+  assert.equal(view(0).retreating,undefined);
+  u.hp=1;
+  u.camp="builder";
+  assert.equal(view(0).retreating,undefined);
+  for(const unit of ["turret","gunship"]){
+    u.camp="aggressive";u.unit=unit;
+    assert.equal(view(0).retreating,undefined);
+  }
 });

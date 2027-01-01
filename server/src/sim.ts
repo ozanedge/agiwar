@@ -830,6 +830,17 @@ function moveToward(g: GameState, u: UnitState, tx: number, ty: number, field?: 
   u.rerouteAt = undefined;
   const steps = findDetour(g, u, tx, ty, field);
   if (!steps) {
+    // A recruit can fit into a gap among wounded allies but have no
+    // path out. Only ask retreating troops to yield after a failed detour.
+    const base = g.bases[u.owner];
+    if (!flying(u) && cheb(u.x, u.y, base.x, base.y) <= 4 * GRID_SCALE &&
+        cheb(tx, ty, base.x, base.y) > 8 * GRID_SCALE) {
+      forNeighbors(u, u.x, u.y, (o, need) => {
+        if (o.owner !== u.owner || o.camp === "builder" || UNIT_STATS[o.unit].stationary ||
+            disabledTicksLeft(o, g.tick) || Math.hypot(o.x - u.x, o.y - u.y) >= need + Math.SQRT2) return;
+        if (o.hp / o.maxHp < effectiveSpec(g, o).retreatHealthPct) o.clearingHQ = true;
+      });
+    }
     // A sealed lane can reopen. Check direct movement every step while waiting.
     u.rerouteAt = g.tick + 4 + u.id % 5;
     return;
@@ -1067,6 +1078,7 @@ function decide(g: GameState, u: UnitState) {
   const toBase = (owner: number) => { if (canMove) for (let i = 0; i < stepBoost; i++) (fly ? moveToward(g, u, g.bases[owner].x, g.bases[owner].y) : stepToBase(g, u, owner)); };
   const roam = () => { if (canMove) for (let i = 0; i < stepBoost; i++) explore(g, u); };
 
+  if (u.clearingHQ && u.hp / u.maxHp >= spec.retreatHealthPct) u.clearingHQ = undefined;
   // Execute the current maneuver. Retain self-defense and the unit's retreat policy.
   const waypoint=destination(g,u);
   if(waypoint && u.hp/u.maxHp>=spec.retreatHealthPct){
@@ -1106,7 +1118,13 @@ function decide(g: GameState, u: UnitState) {
 
   // 1) retreat if wounded past threshold
   if (u.hp / u.maxHp < spec.retreatHealthPct) {
-    if (cheb(u.x, u.y, myBase.x, myBase.y) > GRID_SCALE) toBase(u.owner);
+    if (u.clearingHQ) {
+      // Walk to the rear via ordinary collision and terrain checks.
+      const side = u.owner ? -1 : 1;
+      const x = myBase.x + side * ((u.id % 9) - 4) * GRID_SCALE;
+      const y = myBase.y + side * 3 * GRID_SCALE;
+      if (cheb(u.x, u.y, x, y) > GRID_SCALE) mv(x, y);
+    } else if (cheb(u.x, u.y, myBase.x, myBase.y) > GRID_SCALE) toBase(u.owner);
     return;
   }
 
@@ -1404,7 +1422,17 @@ export function computeVisibleState(g: GameState, player: number): { units: Unit
   const src = visionSources(g, player);
   const visible = (x: number, y: number) => src.some((s) => cheb(s.x, s.y, x, y) <= s.r);
   return {
-    units: g.units.filter((u) => u.owner === player || visible(u.x, u.y)).map(pub),
+    units: g.units.filter((u) => u.owner === player || visible(u.x, u.y)).map(u => {
+      const view = pub(u);
+      // Only the owner knows the current retreat policy. Mirror the ground
+      // movement decision without revealing its routing state to either side.
+      if (u.owner === player && u.camp !== "builder" && u.hp > 0 &&
+          !UNIT_STATS[u.unit].stationary && !UNIT_STATS[u.unit].flying &&
+          !disabledTicksLeft(u, g.tick) && u.hp / u.maxHp < effectiveSpec(g, u).retreatHealthPct) {
+        view.retreating = true;
+      }
+      return view;
+    }),
     bases: g.bases.filter((b) => b.owner === player || visible(b.x, b.y)),
     outposts: g.outposts, // territory ownership is public, armies remain fog-filtered
   };

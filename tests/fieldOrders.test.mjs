@@ -362,3 +362,19 @@ test("push preview prefers neutral sites and waits for ruins to reopen",()=>{
   s.tick++;
   assert.deepEqual(api.pushSupply(s).missing,[7,5,3,1]);
 });
+
+test("inspectors explain wounded units at home and in transit, with disable taking priority",()=>{
+  const s=fixture();
+  const u={...hq(0),id:42,unit:"gunner",owner:0,hp:1,maxHp:40,retreating:true};
+  s.units=[u];
+  const inspect=()=>describe(s,{kind:"unit",id:42,point:u}).status;
+  assert.match(inspect(),/Wounded · at HQ/);
+  u.y-=120;
+  assert.match(inspect(),/Wounded · retreating/);
+  u.disabledUntil=s.tick+150;
+  assert.match(inspect(),/Disabled 15s/);
+  assert.doesNotMatch(inspect(),/Wounded/);
+  u.disabledUntil=undefined;
+  u.owner=1;
+  assert.doesNotMatch(inspect(),/Wounded/);
+});
