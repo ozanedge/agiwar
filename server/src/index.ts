@@ -4,7 +4,7 @@ import {demolish,fireSupport,intel,issue,link,review,strike} from "./campaign.js
 import { gameClock } from "./time";
 type Receiver = (msg: ServerMsg) => void;
 import type { Camp, ClientMsg, ServerMsg } from "../../shared/types.js";
-import { GameState, startResearch, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
+import { GameState, registerEngineer, startResearch, applyBridges, supportBeacons, restoreBeacons, GRID_W, GRID_H, INCOME_PER_TICK, applyArmyDoctrine, applyFieldOrder, clearFieldOrder, computeVisibleState, visibleShots, visibleDeaths, visibleUfx, forgeUltimate, boosterCost, newGame, playerBonus, spawnUnit, setFaction, step } from "./sim.js";
 import { forgePlan, waveName } from "../../shared/armory.js";
 import { ULTIMATES, tankScale, ultimateFor } from "../../shared/ultimates.js";
 import { DEFAULT_BUILD_RADIUS, UNIT_STATS, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, type UnitType, FACTIONS, FACTION_TURRET, trainableFor, ultUnitFor } from "../../shared/units.js";
@@ -28,7 +28,7 @@ const BUILD_RADIUS = Number(process.env.BUILD_RADIUS ?? DEFAULT_BUILD_RADIUS); /
 
 const wallClock = () => gameClock.now;
 
-interface Member { ws: Receiver; player: number }
+interface Member { ws: Receiver; player: number; engineerPairs?: boolean }
 interface Room {
   id: number;
   game: GameState;
@@ -228,6 +228,12 @@ export function startMatch(room: Room) {
       setFaction(g,1,own.faction==="anthropic"?"openai":"anthropic");
       legacyOpening(g,1,true);
     }
+  }
+  // Both simulations must select the same rule. Old command logs, mixed
+  // clients and unmarked multiplayer timeouts retain the previous routing.
+  if (room.bot || room.members.every(m => m.engineerPairs)) {
+    for (const player of g.players) player.engineersTrained = 0;
+    for (const u of g.units) registerEngineer(g, u);
   }
   room.started = true;
   if(room.bot)room.game.front.commands[1].leader=(["Vance","Reyes","Mercer"] as const)[room.game.seed%3];
@@ -488,6 +494,7 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     const army=armyFor(msg.id);
     if (army) {
       // Only the ID selects a new army. A second roster cannot be layered on top.
+      member.engineerPairs = msg.pairedStart === true && msg.engineerPairs === true;
       deploy(g,player,army);
     } else if (legacyBuild(msg.id) && msg.faction && FACTIONS.includes(msg.faction)) {
       setFaction(g,player,msg.faction);
