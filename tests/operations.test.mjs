@@ -72,6 +72,16 @@ test("operations controls issue real commands and the timeline seeks recorded st
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
     get("places").children[1].click();
+    const covered=structuredClone(s);
+    for(const i of [1,3,5])Object.assign(covered.outposts[i],{owner:1,linked:true});
+    ctrl.receive(covered);
+    assert.match(get("op-risk").textContent,/East Radar/);
+    assert.equal(get("op-bomb").disabled,false,"warnings leave launch authority with the player");
+    get("places").children[8].click();
+    assert.equal(get("op-risk").textContent,"","bridge selection clears the previous warning");
+    get("places").children[1].click();
+    ctrl.receive(structuredClone(s));
+    assert.equal(get("op-risk").textContent,"","no hidden or stale air defense information");
     get("op-action").click();get("op-bomb").click();
     get("places").children[9].click();
     assert.equal(get("op-action").disabled,true,"no troops at east bridge");

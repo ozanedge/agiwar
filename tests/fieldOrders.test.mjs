@@ -198,3 +198,30 @@ test("bridge previews match actual demolition for both sides and respect a secon
   assert.equal(api.bridgeImpact(view,0),"No sites lose supply");
   assert.equal(api.siteImpact(view,1),"No route to your HQ yet");
 });
+
+test("raid advice tracks public radar and only visible, operational air defenses",()=>{
+  const s=fixture(),a=s.outposts[0],t=pick(s,a);
+  const air=()=>choice(s,t,"plane");
+  const radar=s.outposts[2];
+  Object.assign(radar,{owner:1,linked:true});
+  assert.match(air().hint,/West Radar/);
+  assert.equal(air().blocked,undefined);
+  assert.deepEqual(air().action,{type:"front",action:"strike",index:0});
+  radar.linked=false;
+  assert.ok(!air().hint);
+  const launcher={owner:1,hp:2,unit:"rocket",x:a.x,y:a.y};
+  s.units=[launcher];
+  assert.match(air().hint,/Rocket Trooper/);
+  launcher.disabledUntil=s.tick+41;
+  assert.ok(!air().hint,"disabled until after arrival");
+  launcher.disabledUntil=s.tick+40;
+  assert.match(air().hint,/Rocket Trooper/,"active at the last instant");
+  launcher.owner=0;
+  assert.ok(!air().hint);
+  launcher.owner=1;launcher.hp=0;
+  assert.ok(!air().hint);
+  launcher.hp=1;launcher.unit="gunner";
+  assert.ok(!air().hint);
+  launcher.unit="rocket";s.units=[];
+  assert.ok(!air().hint,"losing contact removes the warning");
+});

@@ -1,9 +1,9 @@
 import type {GameState} from "./sim";
 import {WEAPONS, RELOAD_TICKS, DISABLE_TICKS, blastScale, contacts, groundClass, lastImpact, type Aim} from "../../shared/fireSupport";
 import type {Point,Intel,Order} from "../../shared/front";
-import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
+import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,coveringRadar,coveringUnit,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
-import {UNIT_STATS,canTargetAir,disabledTicksLeft} from "../../shared/units";
+import {UNIT_STATS,disabledTicksLeft} from "../../shared/units";
 
 export function report(g:GameState,p:number,at:Point,text:string,weight=1) {
   const list=g.front.commands[p].reports;
@@ -141,8 +141,7 @@ function ordnance(g:GameState){
   for(const flight of f.flights){
     const at=flyingAt(flight,g.tick);
     if(!flight.stopped&&!flight.shell){
-      const battery=g.outposts.find(a=>a.owner===1-flight.owner&&a.linked&&a.facility==="Radar"&&dist(a,at)<114)
-        ??g.units.find(u=>u.owner!==flight.owner&&u.hp>0&&!disabledTicksLeft(u,g.tick)&&canTargetAir(u.unit)&&dist(at,u)<45);
+      const battery=coveringRadar(g.outposts,flight.owner,at)??coveringUnit(g.units,flight.owner,at,g.tick);
       if(battery){
         flight.stopped=true;
         flight.battery={x:battery.x,y:battery.y,unit:"unit" in battery?battery.unit:undefined};

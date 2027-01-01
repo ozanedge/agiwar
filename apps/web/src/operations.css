@@ -35,7 +35,8 @@
 #operations #op-bomb:enabled:hover{border-color:#ffd389;box-shadow:0 0 12px #ffc07033}
 #operations .ops-part{padding:0 0 12px;margin-bottom:12px;border-bottom:1px solid #274149}
 #operations #op-result{color:#ffd384;font-size:14px;margin:6px 0 0}
-#operations #op-result:empty{display:none}
+#operations #op-risk{margin:8px 0 0;padding:6px 9px;border-left:2px solid #f2bb65;background:#f2bb6510;color:#ffda96;font-size:14px}
+#operations #op-risk:empty,#operations #op-result:empty{display:none}
 #op-phase{font-weight:700;color:var(--accent)}
 #operations .ops-rally{margin-top:12px;padding:10px 0 0;border-top:1px solid #274149;font-size:14px}
 #operations .ops-rally .ops-row{margin:6px 0}
