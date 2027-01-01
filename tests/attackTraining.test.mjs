@@ -8,7 +8,7 @@ const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {trainableFor,UNIT_STATS} from "./shared/units";
   export {stubMix} from "./shared/spec";`},
   bundle:true,loader:{".css":"empty"},format:"esm",write:false});
-const {attackTraining,attackChanges,orderLabel,ARMIES,unitCost,trainableFor,UNIT_STATS,stubMix}=
+const {attackTraining,attackChanges,splitPair,trainingContacts,orderLabel,ARMIES,unitCost,trainableFor,UNIT_STATS,stubMix}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"));
 
 for(const {id,roster,attackMix} of ARMIES){
@@ -62,7 +62,7 @@ test("dialog previews cost and split, handles cancel, default, stale orders and 
   globalThis.document={body:new Element(),createElement:()=>new Element()};
   const army=ARMIES.find(a=>a.id==="ember");
   const [flamer,,tank,,rocket]=trainableFor(army.roster);
-  const snapshot={state:{faction:army.roster,armyDoctrine:army.id},attack:{mix:{...army.attackMix},budgetPct:44}};
+  const snapshot={state:{faction:army.roster,armyDoctrine:army.id,units:[],you:0},attack:{mix:{...army.attackMix},budgetPct:44}};
   const button=new Element(),sent=[];
   const finish=attackTraining(button,()=>snapshot,cmd=>sent.push(cmd));
   const dialog=document.body.children[0];
@@ -95,7 +95,113 @@ test("dialog previews cost and split, handles cancel, default, stale orders and 
   apply.click();
   assert.match(part("status").textContent,/Orders changed/);
   assert.equal(dialog.open,true);
-  finish();
+  finish.close();
   assert.equal(dialog.open,false);
+  assert.deepEqual(sent,[]);
+});
+
+test("Ironclad can change the rocket share without dropping tanks or emptying Attack",()=>{
+  const army=ARMIES.find(a=>a.id==="ironclad");
+  const before=Object.freeze({...army.attackMix});
+  const split=splitPair(before,"gunner","rocket");
+  assert.equal(split.initial,25);
+  assert.equal(split.available,65);
+  for(const value of [0,65,70,-1,25,0.1,NaN])assert.equal(split.adjust(value),before);
+  assert.equal(splitPair(before,"tank","tank"),undefined);
+  assert.equal(splitPair(before,"gunner","drone"),undefined);
+  assert.deepEqual(split.adjust(50),{gunner:15,rocket:50,tank:35});
+  assert.deepEqual(attackChanges(army.roster,before,split.adjust(50)),[
+    {type:"setMix",camp:"aggressive",unit:"rocket",weight:50},
+    {type:"setMix",camp:"aggressive",unit:"gunner",weight:15},
+  ]);
+});
+
+test("all army rosters can tune any active pair without changing the chosen units",()=>{
+  for(const {roster} of ARMIES){
+    const all=trainableFor(roster);
+    for(let mask=1;mask<1<<all.length;mask++){
+      const chosen=all.filter((_,i)=>mask&(1<<i));
+      const mix=Object.freeze(Object.fromEntries(chosen.map(u=>[u,100])));
+      for(const [i,left] of chosen.entries())for(const right of chosen.slice(i+1)){
+        const split=splitPair(mix,left,right);
+        assert.equal(split.adjust(split.initial),mix);
+        for(const n of [1,split.available-1]){
+          const tuned=split.adjust(n);
+          assert.equal(Object.values(tuned).reduce((a,b)=>a+b),100);
+          assert.equal(tuned[right],n);
+          assert.equal(tuned[left],split.available-n);
+          assert.equal(Object.keys(tuned).length,chosen.length);
+          assert.ok(chosen.every(u=>tuned[u]>0));
+          assert.ok(attackChanges(roster,mix,tuned).every(a=>chosen.includes(a.unit)&&a.camp==="aggressive"));
+        }
+      }
+    }
+  }
+});
+
+test("training separates visible enemy classes and counts only friendly retreats on each seat",()=>{
+  for(const you of [0,1]){
+    const unit=(owner,unit,extra={})=>({owner,unit,hp:20,...extra});
+    const enemy=(type,extra)=>unit(1-you,type,extra);
+    const units=[
+      unit(you,"nod_flamer",{retreating:true}),unit(you,"nod_turret"),
+      unit(you,"tank",{disabledUntil:500}), unit(you,"rocket",{hp:0,retreating:true}),
+      enemy("gunship"),enemy("rocket"),enemy("nod_rocket",{disabledUntil:30}),
+      enemy("gunner",{retreating:true}),enemy("flakTower"),enemy("tank"),enemy("drone",{hp:0}),
+      unit(-1,"humvee")
+    ];
+    assert.deepEqual(trainingContacts({units,you}),{infantry:3,armor:2,air:1,rocketTeams:2,mobile:2,retreating:1});
+    assert.deepEqual(trainingContacts({units:[],you}),{infantry:0,armor:0,air:0,rocketTeams:0,mobile:0,retreating:0});
+  }
+});
+
+test("receiving new sightings preserves a pending split, supports pair changes and blocks stale submission",t=>{
+  const old=globalThis.document;
+  t.after(()=>{globalThis.document=old;});
+  globalThis.document={body:new Element(),createElement:()=>new Element()};
+  const army=ARMIES.find(a=>a.id==="ironclad");
+  const state={faction:army.roster,armyDoctrine:army.id,units:[],you:1};
+  const snapshot={state,attack:{mix:{...army.attackMix},budgetPct:36}};
+  const button=new Element(),sent=[];
+  const panel=attackTraining(button,()=>snapshot,cmd=>sent.push(cmd));
+  const dialog=document.body.children[0],part=k=>dialog.querySelector(".training-"+k);
+  button.click();
+  const selector=part("pair"),slider=part("slider");
+  assert.equal(selector.children.length,3);
+  assert.equal(selector.hidden,false);
+  assert.equal(slider.max,"64");
+  assert.equal(slider.value,"25");
+  slider.valueAsNumber=50;
+  slider.oninput();
+  assert.match(slider["aria-valuetext"],/15%.*50%/);
+  assert.equal(part("apply").disabled,false);
+  panel.update({you:1,units:[{owner:0,unit:"nod_rocket",hp:9}]});
+  assert.equal(part("infantry").textContent,"1");
+  assert.equal(part("teams").textContent,"1 rocket team");
+  panel.update(state);
+  assert.equal(part("infantry").textContent,"0");
+  assert.equal(part("teams").textContent,"0 rocket teams");
+  assert.match(slider["aria-valuetext"],/15%.*50%/);
+  selector.value="0";
+  selector.onchange();
+  assert.equal(slider.max,"49");
+  slider.valueAsNumber=30;
+  slider.oninput();
+  part("apply").click();
+  assert.deepEqual(sent,attackChanges(army.roster,army.attackMix,{gunner:20,tank:30,rocket:50}));
+  sent.length=0;
+  button.click();
+  slider.valueAsNumber=50;
+  slider.oninput();
+  part("reset").click();
+  assert.equal(slider.value,"25");
+  assert.ok(part("apply").disabled);
+  slider.valueAsNumber=45;
+  slider.oninput();
+  snapshot.attack.budgetPct=40;
+  part("apply").click();
+  assert.ok(part("apply").disabled);
+  assert.match(part("status").textContent,/Orders changed/);
+  panel.close();
   assert.deepEqual(sent,[]);
 });

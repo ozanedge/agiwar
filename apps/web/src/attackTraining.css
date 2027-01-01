@@ -1,6 +1,6 @@
 #edit-attack{flex:none;min-height:36px;font:600 14px system-ui;color:var(--accent)}
 .in-replay #edit-attack{display:none}
-#attack-training{width:min(430px,94vw);max-height:92dvh;overflow:auto;background:#091d22;color:#e6f5f5;border:1px solid #407c7e;border-radius:14px;padding:clamp(12px,3vw,22px);font:16px/1.4 system-ui;box-shadow:0 20px 64px #0008}
+#attack-training{width:min(490px,96vw);max-height:92dvh;scroll-padding-bottom:78px;overflow:auto;background:#091d22;color:#e6f5f5;border:1px solid #407c7e;border-radius:14px;padding:clamp(12px,2vw,20px);font:16px/1.4 system-ui;box-shadow:0 20px 64px #0008}
 #attack-training::backdrop{background:#001017a8}
 #attack-training h2{font-size:22px;margin:0;color:var(--accent)}
 #attack-training p{margin:8px 0 12px;color:#c0d9d9}
@@ -13,6 +13,20 @@
 .training-options b{font:600 14px ui-monospace,monospace;white-space:nowrap}
 #attack-training button[aria-pressed=true]{border-color:#43c4af;background:#113d3e}
 .training-options button[aria-pressed=true] b{color:var(--accent)}
-#attack-training footer{display:flex;flex-wrap:wrap;gap:6px}
+#attack-training footer{display:flex;flex-wrap:wrap;gap:6px;position:sticky;bottom:0;padding-top:6px;background:#091d22;box-shadow:0 10px 0 10px #091d22}
 #attack-training footer button{flex:auto;font-weight:600}
 #attack-training .training-apply{color:#032727;background:var(--accent)}
+#attack-training .training-intel{margin-top:12px;padding:10px 12px;border-left:3px solid #ffab73;background:#061519;font-size:14px;font-variant-numeric:tabular-nums}
+.training-intel strong{color:#ffbe93}
+.training-contacts{display:grid;grid-template-columns:1.18fr 1.2fr .8fr;gap:8px;line-height:1.25;margin:6px 0 8px}
+.training-contacts b{display:block;font-size:18px}
+.training-contacts small{display:block;color:#c0d9d9;font-size:13px}
+.training-force{color:#a3e2d7;margin-top:3px}
+.training-tune{padding:10px 12px 2px;margin-top:10px;background:#103237;border-radius:8px}
+.training-pair{width:100%;font:inherit;font-size:14px;background:#081e24;color:inherit;min-height:40px;border:1px solid #588989;border-radius:6px;padding:6px}
+.training-labels{display:flex;justify-content:space-between;gap:12px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:6px}
+.training-right{text-align:right;color:var(--accent)}
+.training-slider{accent-color:var(--accent);display:block;margin:0;width:100%;height:40px;cursor:pointer}
+.training-tune :focus-visible{outline:2px solid white;outline-offset:2px}
+#attack-training .training-status{font-size:14px}
+@media(max-width:420px){#attack-training footer{position:static}}
