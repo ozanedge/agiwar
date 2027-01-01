@@ -13,7 +13,20 @@
 #dispatch b,#dispatch span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #dispatch b{font-size:13px;letter-spacing:.04em;color:var(--accent)}
 #dispatch span{font-size:13px;color:#d3e8e9;margin-top:2px}
-#stage #scope{padding:4px;bottom:12px;right:12px}
+#stage #scope-wrap{position:absolute;right:12px;bottom:12px;z-index:31}
+#stage #scope{position:relative;display:block;padding:4px}
+#stage #enemy-camera{
+  position:absolute;bottom:calc(100% + 5px);width:100%;left:0;overflow:hidden;
+  border:1px solid #d58f738c;border-radius:7px;background:#151b20f5;color:#ffd3b8;
+  font:600 .875rem/1.2 system-ui,sans-serif;padding:5px 2px 7px;letter-spacing:0
+}
+#enemy-camera kbd{font:inherit;color:#ffb99c;margin-left:3px}
+#enemy-camera strong{display:block;color:#fff7eb;font:700 1rem/1.2 ui-monospace,monospace}
+#enemy-health{position:absolute;left:0;bottom:0;height:4px;background:#eb9975}
+#operations #op-enemy{width:100%;color:#ffd3b8;white-space:normal;background:#201f20;border-color:#d58f736e;padding:6px}
+#operations #op-enemy[hidden],#stage #enemy-camera[hidden]{display:none}
+#stage #enemy-camera:is(:hover,:focus-visible),#operations #op-enemy:is(:hover,:focus-visible){border-color:#ffd3b8}
+@media(max-width:720px){#enemy-camera kbd{display:none}}
 #overview{display:block;width:clamp(80px,10vw,124px);height:auto}
 #stage #readout{max-width:calc(100% - 180px)}
 #operations{--dim:#abc4cc;color:#dff9f7;position:fixed;margin:auto;padding:0;background:#06111b;border:1px solid #326267;border-radius:12px;box-shadow:0 20px 110px #000b;width:min(820px,96vw);max-height:94dvh;overflow:auto}
@@ -53,7 +66,8 @@
 .in-replay #app{grid-template-columns:1fr;grid-template-rows:48px 1fr}
 .in-replay #app #stage{grid-column:1;grid-row:2}
 .in-replay #app :is(#left,#right,#controls,#readout,#notice,#ops-open){display:none}
-.in-replay #stage #scope{bottom:110px}
+.in-replay #stage #scope-wrap{bottom:110px}
+.in-replay #stage #enemy-camera{display:none}
 #app #right{overflow-y:auto}
 @media(max-width:1250px){
   #app{grid-template-columns:268px minmax(0,1fr) 204px;grid-template-rows:46px minmax(0,1fr) 204px}

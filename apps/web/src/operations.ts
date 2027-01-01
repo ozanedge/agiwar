@@ -1,5 +1,5 @@
 import {incomingStrike} from "./incomingStrike";
-import {homeContacts} from "./homeContacts";
+import {enemyHQ,homeContacts} from "./homeContacts";
 import {bridgeImpact,isolationPenalty,pushSupply,rallySupply,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
 import {raidRisk} from "./raidRisk";
@@ -26,7 +26,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   bar.id="warbar";
   bar.innerHTML='<button id="ops-open" title="Open the operations map (M)">Operations</button><button id="control-score" title="HQ health and connected supply sites"></button><span id="conditions"></span><button id="director" title="Follow the biggest battles (C)">Director</button><button id="home-camera" title="Focus your HQ (H)">HQ</button>';
   $("title").after(bar);
-  stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button>');
+  stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><div id="scope-wrap"><button id="enemy-camera" aria-keyshortcuts="E" hidden><span>Enemy HQ <kbd>E</kbd></span><strong id="enemy-percent"></strong><i id="enemy-health"></i></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button></div>');
   const dialog=document.createElement("dialog");
   dialog.id="operations";
   dialog.innerHTML=`<div class="ops-title"><div><h2><span id="op-map-label">Operations map</span><button id="op-incoming" hidden></button></h2><div id="op-score"></div></div><button id="close-map">Close</button></div>
@@ -49,6 +49,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
         <button id="op-link" hidden></button></div>
       <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
     </div>
+    <button id="op-enemy" aria-keyshortcuts="E" hidden></button>
     <p id="op-units"></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
@@ -56,7 +57,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage. The push preview shows supply at the enemy HQ and the fewest sites needed to reach it. Conditions can change along the way. View selects a site without issuing an order.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. When you have sight of the enemy HQ, click its health bar above the minimap or press E to look there. The nearby count in Operations includes your active units capable of damaging the HQ. They may still be out of range. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -245,6 +246,15 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     focus(alert.salvo,Math.max(.4,Math.min(1.36,fit)));
     return true;
   }
+  const enemyButton=$("enemy-camera"),intel=$("op-enemy");
+  function viewEnemy(){
+    if(!state||over||playing||$("doctrine")||$("standby")||!enemyHQ(state))return false;
+    if(dialog.open)dialog.close();
+    director(false);
+    focus(hq(1-state.you),1.36);
+    return true;
+  }
+  enemyButton.onclick=intel.onclick=()=>{viewEnemy();};
   dispatch.onclick=()=>{if(!viewStrike())toggle();};
   mapAlert.onclick=()=>{viewStrike();};
   $("close-map").onclick=()=>dialog.close();
@@ -255,9 +265,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   window.addEventListener("keydown",e=>{
     if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
     const key=e.key.toLowerCase();
-    if(key==="j"&&!e.shiftKey&&!e.defaultPrevented){
+    if((key==="j"||key==="e")&&!e.shiftKey&&!e.defaultPrevented){
       if(!dialog.open&&document.querySelector?.("dialog[open]"))return;
-      if(viewStrike())e.preventDefault();
+      if(key==="j"?viewStrike():viewEnemy())e.preventDefault();
       return;
     }
     if(key==="m")toggle();
@@ -315,6 +325,15 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     homeButton.title=homeLabel;
     homeButton.setAttribute("aria-label",homeLabel);
     homeButton.setAttribute("data-contacts",contacts?String(contacts.count):"");
+    const enemy=enemyHQ(s);
+    const report=enemy?"Enemy HQ · "+enemy.hp+" / "+enemy.maxHp+" HP · "+enemy.count+
+      (enemy.count===1?" friendly unit nearby":" friendly units nearby"):"";
+    enemyButton.hidden=intel.hidden=!enemy;
+    $("enemy-percent").textContent=enemy?enemy.percent+"%":"";
+    $("enemy-health").style.width=enemy?enemy.percent+"%":"";
+    enemyButton.title=intel.title=enemy?"Focus (E) · "+report:"";
+    enemyButton.setAttribute("aria-label",enemyButton.title);
+    intel.textContent=enemy?"View "+report:"";
     const op=preview??cmd.order;
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
     const incoming=incomingStrike(s),showContacts=!!contacts&&!incoming&&!preview;
@@ -441,7 +460,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   function replay(on:boolean){
     playing=on;paused=false;
     $("endscreen").style.display=on?"none":"";
-    for(const id of ["controls","right","left","ops-open","dispatch","scope","control-score"])$(id).inert=on;
+    for(const id of ["controls","right","left","ops-open","dispatch","scope-wrap","control-score"])$(id).inert=on;
     document.body.classList.toggle("in-replay",on);
     playback.hidden=!on;
     timeline.max=String(frames[frames.length-1].tick);

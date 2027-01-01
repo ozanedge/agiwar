@@ -47,7 +47,8 @@ body #app{position:relative;width:100%;height:100dvh;overflow:hidden;display:blo
 .cmd[data-office=builder] .cmdhd::before{--face:100%}
 .cmd[data-office=builder] .av,.cmd[data-office=field] .av{display:none}
 .cmd[data-office] .cmdhd::before{height:46px;width:46px}
-#app #stage #scope{right:var(--gutter);bottom:var(--gutter);background:#061618ea;padding:6px;border-radius:8px;border-color:#59988eaa}
+#app #stage #scope-wrap{right:var(--gutter);bottom:var(--gutter)}
+#app #stage #scope{background:#061618ea;padding:6px;border-radius:8px;border-color:#59988eaa}
 #app #overview{width:clamp(96px,8.3vw,147px)}
 #app #stage #notice{top:16px;left:var(--gutter)}
 #app #stage #readout{bottom:calc(88px + var(--gutter));left:var(--gutter);border-radius:8px}
@@ -73,8 +74,8 @@ body #app{position:relative;width:100%;height:100dvh;overflow:hidden;display:blo
 #stage #decision .dopts{flex-wrap:wrap}
 #app:has(#matchmaking,#standby,#endscreen.show) :is(#dock,#controls,#left,#right),
 body.in-replay #app :is(#dock,#credits,#left,#right,#controls,#ops-open),
-body.cinema #app :is(#topbar,#dock,#scope,#notice,#readout,#decision),body.cinema #playback{display:none}
-body.in-replay #app #stage #scope{bottom:115px}
+body.cinema #app :is(#topbar,#dock,#scope-wrap,#notice,#readout,#decision),body.cinema #playback{display:none}
+body.in-replay #app #stage #scope-wrap{bottom:115px}
 body.cinema #app #stage{top:0}
 #app #restore-hud{position:absolute;top:16px;right:16px;z-index:6;opacity:0;transition:opacity .3s;background:#07161bc7}
 #app #restore-hud:is(:hover,:focus-visible,.lit){opacity:.88}
@@ -110,7 +111,7 @@ body.cinema #app #stage{top:0}
   #app #dock #dispatch{width:100%;height:53px;margin:0;min-width:0}
   #app #dispatch::before{width:46px;height:46px}
   #app #dock button{font-size:12px;flex:1 1 auto;height:34px;padding:0 5px}
-  #app #stage #scope{bottom:var(--gutter)}
+  #app #stage #scope-wrap{bottom:var(--gutter)}
   #app #overview{width:70px}
   #app #dock{max-width:calc(100% - 108px);width:290px}
   #app #stage #readout,#app :is(#left,#right,#controls){bottom:110px;max-height:calc(100dvh - 206px)}

@@ -139,7 +139,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
       const home=you?20:780,away=800-home;
       ctrl.receive({...structuredClone(s),you,rally:{x:260,y:away,until:186,supply:true}});
       assert.match(get("op-phase").textContent,/Push enemy HQ.*19s/);
-      const contact={...structuredClone(s),you,rally:{x:260,y:away,until:186,supply:true},
+      const contact={...structuredClone(s),you,bases:[{...s.bases[0],owner:you,y:home}],rally:{x:260,y:away,until:186,supply:true},
         units:[{id:11,owner:1-you,x:266,y:home,unit:"tank",hp:60},
                {id:12,owner:1-you,x:285,y:home,unit:"gunner",hp:25}]};
       const before=commands.length;
@@ -191,6 +191,44 @@ test("operations controls issue real commands and the timeline seeks recorded st
       assert.equal(button["data-contacts"],"");
       assert.doesNotMatch(button["aria-label"],/infantry/);
       assert.equal(commands.length,before,"warnings never issue orders");
+      const enemyCamera=get("enemy-camera"),scout=get("op-enemy");
+      assert.equal(enemyCamera.hidden,true);
+      const sight={...incoming,bases:[{owner:you,x:260,y:home,hp:300,maxHp:400},
+        {owner:1-you,x:260,y:away,hp:99.8,maxHp:500}],
+        units:[...incoming.units,{id:77,unit:"gunner",owner:you,hp:60,x:260,y:away}]};
+      const last={...camera};
+      ctrl.receive(sight);
+      assert.equal(enemyCamera.hidden,false);
+      assert.equal(get("enemy-percent").textContent,"20%");
+      assert.match(scout.textContent,/Enemy HQ.*100.*500.*1.*nearby/);
+      assert.match(enemyCamera["aria-label"],/Enemy HQ.*100.*500.*1.*nearby/);
+      assert.equal(button["data-contacts"],"2");
+      assert.match(banner.querySelector("b").textContent,/INCOMING/);
+      assert.deepEqual(camera,last);
+      for(const opt of [{ctrlKey:true},{shiftKey:true},{defaultPrevented:true},{repeat:true},{target:new HTMLInputElement()}])
+        events.keydown({key:"e",...opt});
+      assert.equal(get("operations").open,true);
+      scout.click();
+      assert.equal(get("operations").open,false);
+      const ahead={...camera};
+      assert.notDeepEqual(ahead,atHome);
+      get("home-camera").click();
+      enemyCamera.click();
+      assert.deepEqual(camera,ahead);
+      get("home-camera").click();
+      events.keydown({key:"e",preventDefault:noop});
+      assert.deepEqual(camera,ahead);
+      ctrl.receive({...sight,bases:sight.bases.slice(0,1)});
+      assert.ok(scout.hidden&&enemyCamera.hidden);
+      assert.equal(get("enemy-percent").textContent,"");
+      assert.equal(scout.textContent,"");
+      assert.doesNotMatch(enemyCamera["aria-label"],/100|500/);
+      get("home-camera").click();
+      events.keydown({key:"e",preventDefault:()=>assert.fail("no sight")});
+      enemyCamera.click();
+      assert.deepEqual(camera,atHome);
+      assert.equal(commands.length,before);
+      get("ops-open").click();
       get("op-guard").click();get("op-push").click();
       assert.deepEqual(commands.slice(-2),[
         {type:"setRally",x:260,y:home,supply:true},
