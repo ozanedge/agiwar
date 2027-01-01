@@ -9,7 +9,8 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {elevationAt} from "./shared/terrain";
   export {bridge,depots,hq,newFront,BOMB_COST,DEMO_COST} from "./shared/front";
   export {session} from "./server/src/session";
-  export {destination,link} from "./server/src/campaign";
+  export {destination,link,demolish} from "./server/src/campaign";
+  export {bridgeImpact,siteImpact} from "./apps/web/src/supply";
 `},bundle:true,loader:{".css":"empty"},format:"esm",define:{"process.env":"{}"},write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const {groundCell,targetAt,fieldOrders,menuPosition,hq,bridge}=api;
@@ -165,4 +166,35 @@ test("rally, cancel, HQ, automatic command and both turret types execute in the 
     assert.equal(g.units.length,count);
     assert.ok(choice(s,{kind:"ground",point:{x:200,y:210}},"tower").blocked);
   }
+});
+
+test("bridge previews match actual demolition for both sides and respect a second route",async()=>{
+  const m=api.session(42,10000,0,true,()=>{});
+  await m.local({type:"chooseArmyDoctrine",id:"ironclad"});
+  const g=m.room.game;
+  for(const i of [6,4,2,0])g.outposts[i].owner=0;
+  g.players[0].resources=500;
+  const size=()=>api.link(g)[0].size;
+  const before=size();
+  const view={...fixture(),front:{...g.front,command:g.front.commands[0]},outposts:g.outposts};
+  const enemy={...view,you:1,front:{...g.front,command:g.front.commands[1]}};
+  const t={kind:"bridge",index:0,point:bridge(0)};
+  assert.match(describe(view,t).status,/You lose supply to 2 sites/);
+  assert.match(describe(enemy,t).status,/Enemy loses supply to 2 sites/);
+  assert.match(api.siteImpact(view,4),/Losing it isolates 2 sites/);
+  assert.match(api.siteImpact(enemy,4),/Destroying it isolates 2 sites/);
+  assert.deepEqual(g.front.bridges,[0,0,0],"forecast is side-effect free");
+  assert.equal(api.demolish(g,0,0),"");
+  assert.equal(before-size(),2);
+  assert.match(describe(view,t).status,/Reopens in 45s/);
+  g.front.bridges[0]=0;
+  g.outposts[3].owner=g.outposts[5].owner=0;
+  assert.equal(size(),6);
+  assert.equal(api.bridgeImpact(view,0),"No sites lose supply");
+  assert.equal(api.siteImpact(view,2),"Losing it isolates 1 site behind it");
+  g.outposts[6].owner=-1;
+  assert.equal(size(),0);
+  assert.equal(api.siteImpact(view,6),"Capture reconnects 5 sites");
+  assert.equal(api.bridgeImpact(view,0),"No sites lose supply");
+  assert.equal(api.siteImpact(view,1),"No route to your HQ yet");
 });
