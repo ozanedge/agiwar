@@ -17,7 +17,7 @@ import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
 import { Application, Container, Graphics, RenderTexture, Sprite, Text, Texture } from "pixi.js";
 import type { Camp, DoctrineId, FieldGeneral, ServerMsg, StateMsg, UnitState } from "../../../shared/types.js";
-import { isRocketWeapon, UNIT_STATS, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, FACTION_META } from "../../../shared/units.js";
+import { isRocketWeapon, UNIT_STATS, disabledTicksLeft, trainableFor, roleName, effectiveness, firesRockets, targetClass, VISION_MULT, VISION_CAP, BASE_VISION, RESEARCH_SECONDS, INVESTMENTS, investCost, GRID_SCALE, bonusFrac, type UnitType, FACTION_META } from "../../../shared/units.js";
 import { leaveBattle } from "./leaveBattle";
 import { showArmyPicker } from "./armyPicker";
 import { armyFor, modsFor, unitCost, unitSpeedFactor } from "../../../shared/doctrine.js";
@@ -2412,7 +2412,7 @@ function reconcileUnits(s: StateMsg, intercepts?: Map<number, Proj>) {
     if (!e.art) { const a = unitArt(u, s); e.art = a.root; e.rotors = a.rotors; e.baseG = a.baseG; e.topG = a.topG; e.spinner = a.spinner; e.legsG = a.legsG; e.spr = a.spr ?? null; e.shadowSpr = a.shadowSpr ?? null; e.sheet = a.sheet ?? null; e.holder.addChild(a.root); } // build geometry ONCE
     updateUnitArt(e, u, s); // cheap per-state refresh: rotate to heading + redraw hp/ring (no rebuild)
     e.holder.scale.set(u.scale ?? 1); // ULTIMATE elites (mammoth/titan/crawler) render big
-    e.holder.alpha = (u.disabledUntil ?? 0) > s.tick ? 0.55 : 1; // frozen by a Stasis Field
+    e.holder.alpha = disabledTicksLeft(u,s.tick) ? 0.55 : 1;
   }
   for (const [id, e] of unitViews) if (!live.has(id)) {
     const d = dyingNow.get(id);
@@ -2554,6 +2554,7 @@ function updateReadout() {
       `<span class="uc-upe">${on ? upEffect[inv.kind] : level > 0 ? upEffect[inv.kind] : "—"}</span></div>`;
   }).join("");
 
+  const disabled = disabledTicksLeft(u,s.tick);
   const doctrine = u.camp
     ? (() => { const overridden = u.overrideUntil > s.tick; return `<span class="uc-doc ${DOCTRINE_CLASS[u.camp]}">${u.camp}</span>` + (overridden ? `<span class="uc-ovr">⚡ ${u.overrideLabel} · ${Math.ceil((u.overrideUntil - s.tick) / 10)}s</span>` : `<span class="sub"> native</span>`); })()
     : `<span class="uc-doc bld">building</span><span class="sub"> stationary</span>`;
@@ -2571,7 +2572,7 @@ function updateReadout() {
     `<div class="uc-hd"><span class="uc-name">${forged?.name ?? st.label}</span><span class="uc-id">#${u.id}</span>` +
     `<span class="uc-badge" style="color:${teamCol};border-color:${teamCol}">${mine ? "YOURS" : "ENEMY"}</span>` +
     `${pinned ? `<span class="uc-pin">📌 pinned</span>` : ""}</div>` +
-    `<div class="uc-doctrine">${doctrine}</div>` +
+    `<div class="uc-doctrine">${disabled ? `<span class="uc-ovr">Disabled · ${Math.ceil(disabled/10)}s</span>` : doctrine}</div>` +
     `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${Math.ceil(u.hp)} / ${u.maxHp} HP</span></div>` +
     `<div class="uc-role">${roleName(u.unit)}<span>${chassis}</span></div>` +
     (u.forgeId && FORGE_SPLASH[u.unit] ? `<div class="sub">Ground splash · ${FORGE_SPLASH[u.unit]} cell radius</div>` : "") +

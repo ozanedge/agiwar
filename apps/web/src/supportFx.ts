@@ -1,4 +1,6 @@
-import {WEAPONS,lastImpact,type Aim,type Salvo} from "../../../shared/fireSupport";
+import {DISABLE_TICKS,WEAPONS,lastImpact,type Aim,type Salvo} from "../../../shared/fireSupport";
+import type {StateMsg} from "../../../shared/types";
+import {UNIT_STATS,disabledTicksLeft} from "../../../shared/units";
 import type {Point} from "../../../shared/front";
 import {lowFlash} from "./lighting";
 import {burst,ordnance,round} from "./ordnance";
@@ -6,6 +8,41 @@ import {burst,ordnance,round} from "./ordnance";
 type Project=(p:Point)=>[number,number];
 type Context=CanvasRenderingContext2D;
 const tau=Math.PI*2;
+
+// One countdown per affected group, with a small pause marker on each
+// survivor. Read only visible units, so a countdown never reveals a hidden hit.
+export function drawDisabled(c:Context,s:StateMsg,project:Project,z:number,w:number,h:number,tactical:boolean){
+  const groups=new Map<number,{left:number;right:number;top:number;own:boolean;remaining:number}>();
+  for(const u of s.units){
+    const remaining=disabledTicksLeft(u,s.tick);
+    if(!remaining||u.hp<=0)continue;
+    const [x,y]=project(u);
+    if(x<0||x>w||y<0||y>h)continue;
+    if(!groups.size)c.save();
+    const stats=UNIT_STATS[u.unit];
+    const lift=stats.building?32:stats.family==="gunner"?23:29;
+    const top=y-11-(tactical?8*z:lift*(u.scale??1)**2*z);
+    c.fillStyle="#041822ec";c.fillRect(x-6,top-6,12,12);
+    c.fillStyle="#9ae6f7";c.fillRect(x-3,top-3,2,6);c.fillRect(x+1,top-3,2,6);
+    const key=remaining*2+u.owner;
+    const g=groups.get(key);
+    if(!g)groups.set(key,{left:x,right:x,top,own:u.owner===s.you,remaining});
+    else{
+      g.left=Math.min(g.left,x);g.right=Math.max(g.right,x);g.top=Math.min(g.top,top);
+    }
+  }
+  if(!groups.size)return;
+  c.textAlign="center";c.font="bold 12px ui-monospace, monospace";
+  for(const g of groups.values()){
+    const label=(g.own?"ALLIES":"ENEMY")+" DISABLED · "+Math.ceil(g.remaining/10)+"s";
+    const width=c.measureText(label).width+20;
+    const x=Math.max(6,Math.min(w-width-6,(g.left+g.right-width)/2)),y=Math.max(6,g.top-38);
+    c.fillStyle="#051721f2";c.fillRect(x,y,width,23);
+    c.fillStyle="#b1ecfa";c.fillText(label,x+width/2,y+15);
+    c.fillStyle="#68c6df";c.fillRect(x,y+21,width*Math.min(1,g.remaining/DISABLE_TICKS),2);
+  }
+  c.restore();
+}
 
 // Project the ground circle through the same terrain samples as the units.
 // A preview is local to the player. A committed target is visible to both.

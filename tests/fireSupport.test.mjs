@@ -28,7 +28,86 @@ function add(g,unit,x=0,y=0,owner=1){
   return Object.assign(u,{x:at.x+x,y:at.y+y,disabledUntil:1000});
 }
 
-test("cluster barrage lands in three pulses, hits moving targets only while inside and counts losses once",()=>{
+test("each blast disables only surviving enemy ground targets in its radius",()=>{
+  for(const weapon of ["siege","cluster"]){
+    const g=fixture(),w=WEAPONS[weapon],r=w.radius;
+    const inside=add(g,"gunner",r),tower=add(g,"baseturret",0,-r);
+    const outside=add(g,"tank",r,1),friendly=add(g,"tank",-10,0,0),jet=add(g,"jet");
+    const longer=add(g,"tank",0,r);
+    for(const u of [inside,tower,outside,friendly,jet])delete u.disabledUntil;
+    assert.equal(fireSupport(g,0,g.units,{...at,weapon}),"");
+    for(const delay of w.impacts){
+      g.tick=delay-1;beforeTick(g);
+      if(delay===w.impacts[0])assert.equal(inside.disabledUntil,undefined);
+      g.tick=delay;beforeTick(g);
+      for(const u of [inside,tower]){
+        assert.ok(u.hp>0);
+        assert.equal(u.disabledUntil,g.tick+150);
+      }
+      for(const u of [outside,friendly,jet])assert.equal(u.disabledUntil,undefined);
+      assert.equal(longer.disabledUntil,1000);
+    }
+  }
+});
+
+test("turrets and mobile rocket troops cannot shoot from impact until the exact recovery tick",()=>{
+  for(const [weapon,unit] of [["siege","rocket"],["cluster","baseturret"]]){
+    const g=fixture(),w=WEAPONS[weapon];
+    // A base cannon fires every eight ticks. Align a loaded shot with recovery.
+    if(unit==="baseturret")g.nextUnitId=121;
+    const defender=add(g,unit),invader=add(g,"tank",8,0,0);
+    delete defender.disabledUntil;
+    assert.equal(fireSupport(g,0,g.units,{...at,weapon}),"");
+    g.tick=w.impacts[0]-1;
+    const end=w.impacts.at(-1)+150;
+    while(g.tick<end-1){
+      step(g);
+      assert.equal(g.shots.length,0);
+      assert.equal(defender.x,at.x);
+      assert.equal(defender.y,at.y);
+    }
+    const view=api.computeVisibleState(g,0);
+    const visible=view.units.find(u=>u.id===defender.id);
+    assert.equal(visible.disabledUntil,end);
+    const describe=()=>api.fieldOrders({...view,tick:g.tick,you:0,front:api.intel(g,0),gridW:520,gridH:800},
+      {kind:"unit",point:at,id:defender.id},undefined,false);
+    assert.match(describe().status,/Disabled 1s/);
+    step(g);
+    assert.equal(g.shots[0]?.tid,invader.id,unit+" at tick "+g.tick);
+    assert.doesNotMatch(describe().status,/Disabled/);
+  }
+});
+
+test("a unit ordered forward stays put through all waves and resumes on its own",()=>{
+  const g=fixture(),mover=add(g,"tank");
+  delete mover.disabledUntil;
+  g.players[1].rally={x:at.x,y:at.y+90,until:400};
+  assert.equal(fireSupport(g,0,g.units,{...at,weapon:"cluster"}),"");
+  g.tick=24;
+  while(g.tick<190)step(g);
+  assert.deepEqual([mover.x,mover.y],[at.x,at.y]);
+  while(g.tick<205)step(g);
+  assert.notDeepEqual([mover.x,mover.y],[at.x,at.y]);
+});
+
+test("disabled survivors cannot intercept a raid or contest a capture until they recover",()=>{
+  const g=fixture(),defender=add(g,"rocket"),invader=add(g,"gunner",8,0,0);
+  delete defender.disabledUntil;
+  delete invader.disabledUntil;
+  const site=Object.assign(g.outposts[0],at);
+  assert.equal(fireSupport(g,0,g.units,{...at,weapon:"siege"}),"");
+  const flight={owner:0,origin:at,...at,start:34,end:200,stopped:false};
+  g.front.flights.push(flight);
+  g.tick=35;beforeTick(g);afterTick(g,()=>[]);
+  assert.equal(flight.stopped,false);
+  assert.equal(site.capOwner,0);
+  const progress=site.capProgress;
+  g.tick=185;beforeTick(g);afterTick(g,()=>[]);
+  assert.ok(flight.stopped);
+  assert.ok(site.capProgress<progress);
+});
+
+test("cluster barrage resolves three pulses against current positions and counts losses once",()=>{
   const g=fixture(),mob=[];
   for(let x=-15;x<=15;x+=6)for(let y=-15;y<=15;y+=6)mob.push(add(g,"gunner",x,y));
   const runner=add(g,"gunner",-30),late=add(g,"rocket",100),plane=add(g,"drone"),tank=add(g,"tank",30);

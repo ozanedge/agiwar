@@ -1,6 +1,6 @@
 import {flightHeight} from "./weapons";
 import {lowFlash} from "./lighting";
-import {drawSalvo,drawZone} from "./supportFx";
+import {drawDisabled,drawSalvo,drawZone} from "./supportFx";
 import {WEAPONS,type Aim} from "../../../shared/fireSupport";
 import {atmosphere} from "./atmosphere";
 import {burst,round} from "./ordnance";
@@ -145,6 +145,7 @@ export function warFX(stage:HTMLElement){
       if(x< -580*z||x>w+580*z||y< -400*z||y>h+750*z)continue;
       drawSalvo(c,salvo,project,z,s.tick+subtick,s.you);
     }
+    drawDisabled(c,s,project,z,w,h,tactical);
     if(aim)drawZone(c,aim,project,gold,WEAPONS[aim.weapon].name.toUpperCase()+" · "+WEAPONS[aim.weapon].radius+" CELLS");
     c.restore();
   }
