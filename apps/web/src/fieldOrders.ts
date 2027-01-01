@@ -1,4 +1,5 @@
 import {raidRisk} from "./raidRisk";
+import {rallyDuty} from "./rallyDuty";
 import {bridgeImpact,rallySupply,siteImpact} from "./supply";
 import {forgePlan} from "../../../shared/armory";
 import {contacts,DISABLE_TICKS,WEAPONS} from "../../../shared/fireSupport";
@@ -98,9 +99,11 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
     const x=Math.round(point.x),y=Math.round(point.y);
     if(!inMap(s,{x,y}))return;
     status+=" · "+rallySupply(s,{x,y});
-    rows.push({label:"Combat rally",icon:"supply",detail:"30s",hint:"Engineers take neutral sites",
+    const {open,sites}=rallyDuty(s);
+    rows.push({label:"Combat rally",icon:"supply",detail:"30s",
+      hint:open?"Engineers seek "+sites:"Engineers join until a site opens",
       action:{type:"setRally",x,y,supply:true}});
-    if(scope==="both")rows.push({label:"Rally everyone",icon:"flag",detail:"30s",hint:"Bring engineers to the flag",
+    if(scope==="both")rows.push({label:"Rally everyone",icon:"flag",detail:"30s",hint:"Engineers follow the flag",
       action:{type:"setRally",x,y}});
   };
   switch(t.kind){

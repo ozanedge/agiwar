@@ -4,6 +4,7 @@ import {build} from "esbuild";
 
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from "./apps/web/src/fieldOrders";
+  export {rallyDuty} from "./apps/web/src/rallyDuty";
   export {menuPosition} from "./apps/web/src/fieldMenu";
   export {flightHeight} from "./apps/web/src/weapons";
   export {elevationAt} from "./shared/terrain";
@@ -377,4 +378,41 @@ test("inspectors explain wounded units at home and in transit, with disable taki
   u.disabledUntil=undefined;
   u.owner=1;
   assert.doesNotMatch(inspect(),/Wounded/);
+});
+
+test("rally hints count neutral sites only once ruins reopen",()=>{
+  const s=fixture(),target={kind:"ground",point:{x:222,y:100}};
+  for(const site of s.outposts)site.owner=0;
+  Object.assign(s.outposts[0],{owner:-1,ruinedUntil:s.tick+1});
+  assert.match(choice(s,target,"supply").hint,/until a site opens/);
+  s.tick++;
+  assert.match(choice(s,target,"supply").hint,/1 neutral site$/);
+  s.outposts[1].owner=-1;
+  assert.match(choice(s,target,"supply").hint,/2 neutral sites$/);
+  assert.match(choice(s,target,"flag").hint,/Engineers follow the flag/);
+});
+
+for(const p of [0,1])test("switching an active flag releases only friendly engineers on side "+p,async()=>{
+  const states=[],m=api.session(1804,10000,p,false,e=>{if(e.type==="state")states.push(e)});
+  const queue=(player,id,elapsed,order)=>m.add([{id,player,elapsed,payload:JSON.stringify([order])}]);
+  const point={x:163,y:355};
+  for(const i of [0,1])queue(i,i+1,1,{type:"chooseArmyDoctrine",id:"ironclad"});
+  await m.advance(500,5);
+  for(const i of [0,1])queue(i,i+3,501,{type:"setRally",...point});
+  await m.advance(12000,115);
+  const g=m.room.game,view=states.at(-1),other=g.players[1-p].rally;
+  assert.equal(view.you,p);
+  assert.equal(view.rally.until,305);
+  const engineer=g.units.find(u=>u.owner===p&&u.camp==="builder");
+  assert.equal(api.destination(g,engineer),g.players[p].rally);
+  const {convert}=api.rallyDuty(view);
+  assert.deepEqual(convert,{type:"setRally",...point,supply:true});
+  queue(p,5,12001,convert);
+  await m.advance(12500,5);
+  assert.deepEqual(states.at(-1).rally,{...point,supply:true,until:420});
+  assert.equal(api.rallyDuty(states.at(-1)).convert,null);
+  assert.equal(api.destination(g,engineer).owner,-1);
+  assert.equal(api.destination(g,g.units.find(u=>u.owner===p&&u.camp==="aggressive")),g.players[p].rally);
+  assert.deepEqual(other,{...point,until:305});
+  assert.equal(g.players[1-p].rally,other);
 });
