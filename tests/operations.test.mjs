@@ -76,6 +76,16 @@ test("operations controls issue real commands and the timeline seeks recorded st
     }
     assert.equal(get("operations").open,true);
     assert.equal(get("places").children.length,10);
+    assert.match(get("op-units").textContent,/1 mobile · 0 defenses/);
+    const full=structuredClone(s);
+    full.units=[...Array.from({length:180},(_,i)=>({...unit,id:i,unit:i<136?"railTower":"tank",hp:10})),
+      {...unit,id:222,owner:1,unit:"turret",hp:10}];
+    full.front.strength=180;
+    ctrl.receive(full);
+    assert.match(get("op-units").textContent,/180\/180 deployed · 44 mobile · 136 defenses/);
+    assert.match(get("op-units").textContent,/limit reached/i);
+    ctrl.receive(structuredClone(s));
+    assert.doesNotMatch(get("op-units").textContent,/limit reached/i);
     // Inspecting the next link is advice, never a capture order.
     const beforeSupply=commands.length;
     assert.match(get("op-supply").textContent,/3 sites/);
