@@ -23,6 +23,7 @@ export type Leader = keyof typeof leaders;
 export type Report = Point & { tick:number; text:string; weight:number };
 export type Flight = Point & { owner:number; start:number; end:number; stopped:boolean; origin:Point; battery?:Point & {unit?:UnitState["unit"]}; shell?:boolean };
 export type Order = {
+  secureSite?:boolean; // One engineer follows an explicit neutral-site capture.
   title:string; start:number; changed:number; phase:number; focus:number;
   lane:number; route:Point[]; stages:string[]; decoy:Point|null;
   queue:string[]; fallback:number; armor:boolean; hold:boolean; manual:boolean; reaction:string; lossBase:number;

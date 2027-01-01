@@ -42,6 +42,8 @@ export function issue(g:GameState,p:number,seen:UnitState[],text="",focus=-1){
     current.start=g.tick;
     return current;
   }
+  if(g.players[p].secureDuty && op.manual && !op.hold && op.focus>=0 &&
+     g.outposts[op.focus].owner===-1 && /^\s*(secure|capture)\b/i.test(text))op.secureSite=true;
   cmd.order=op;
   cmd.nextReview=g.tick+60;
   report(g,p,op.route[0],cmd.leader+" · "+op.title+" / "+op.stages[0],1);
@@ -259,6 +261,15 @@ export function destination(g:GameState,u:UnitState):Point|null{
   if(!op.manual&&player.fieldOrder?.kind==="defend"&&(player.fieldOrder.target==="all"||player.fieldOrder.target===u.camp))return g.bases[u.owner];
   const stats=UNIT_STATS[u.unit];
   if(u.camp==="builder"&&!op.hold){
+    // Keep one engineer on the selected route. Reassign if it falls or is disabled.
+    // Follow the current waypoint so bridge diversions still work.
+    if(op.secureSite){
+      const site=g.outposts[op.focus];
+      if(site?.owner===-1 && site.ruinedUntil<=g.tick &&
+         g.units.find(v=>v.owner===u.owner && v.camp==="builder" && v.hp>0 && (v.disabledUntil??0)<=g.tick)===u){
+        return op.route[op.phase];
+      }
+    }
     // Split engineers across the two supply chains even when an offensive is underway.
     const free=g.outposts.filter(a=>a.owner<0&&a.ruinedUntil<=g.tick);
     // On an HQ assault the first engineer secures supply, the next escorts

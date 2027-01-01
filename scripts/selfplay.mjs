@@ -96,7 +96,7 @@ export async function battle(lib,seed,seats,seconds=480) {
     const tick=g.tick;
     for(const [player,choose] of pilots.entries()){
       const {units:seen,outposts:posts}=lib.computeVisibleState(g,player);
-      const commands=tick===0?[{type:'chooseArmyDoctrine',id:seats[player].army,pairedStart:true,engineerPairs:true}]:
+      const commands=tick===0?[{type:'chooseArmyDoctrine',id:seats[player].army,pairedStart:true,engineerPairs:true,secureDuty:true}]:
         choose({tick,me:g.players[player],seen,posts,command:g.front.commands[player]});
       if(commands.length)m.add([{id:++serial,player,elapsed:step*100+1,payload:JSON.stringify(commands)}]);
     }

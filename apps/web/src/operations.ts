@@ -48,7 +48,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div class="ops-rally">
       <strong>Combat rally · 30s</strong>
       <p id="op-contacts"></p>
-      <div class="ops-row"><button id="op-guard" aria-describedby="op-rally-hint">Guard our HQ</button><button id="op-push" aria-describedby="op-supply">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
+      <div class="ops-row"><button id="op-guard" aria-describedby="op-rally-hint">Guard our HQ</button><button id="op-push" aria-describedby="op-supply op-rally-hint">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
       <div class="op-supply-box"><span id="op-supply"></span>
         <button id="op-link" hidden></button></div>
       <span id="op-rally-hint"></span>
@@ -462,6 +462,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       const impact=!ruined&&siteImpact(s,selected);
       if(impact)$("site-info").textContent+=" "+impact+".";
       if(guard)$("site-info").textContent+=" Defend brings engineers too. Combat rally lets them claim neutral sites.";
+      if(!flag&&!preview&&op?.secureSite&&op.focus===selected&&node.owner<0&&!ruined)
+        $("site-info").textContent+=" An available engineer will follow this route.";
       action.textContent=node.owner===p?"Defend":"Secure";
       action.disabled=false;
       bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
@@ -497,6 +499,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     convert.hidden=!duty.convert||!!preview||playing||over;
     $("op-rally-hint").textContent=!convert.hidden
       ?(duty.open?duty.sites+" available. Keep this flag and release engineers.":"Keep this flag. Engineers can split off when a site opens.")
+      :!flag&&!preview&&duty.open&&op?.manual&&op.focus===-3?"Push enemy HQ lets engineers claim neutral sites first for 30s."
       :!flag&&!preview&&op?.hold&&op.focus===-2?"Engineers are defending HQ. Guard our HQ lets them claim neutral sites for 30s."
       :flag?.supply&&[0,1].some(owner=>dist(flag,hq(owner))===0)?"Select the same HQ to refresh the timer.":"With Combat rally, engineers seek neutral sites first.";
     if(rally&&!preview){

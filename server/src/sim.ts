@@ -67,6 +67,7 @@ const hgBonus = (g: GameState, x: number, y: number) => highGroundBonus(groundHe
 
 /** Everything that belongs to one player: their three camp generals and their field general. */
 export interface PlayerState {
+  secureDuty?: boolean;
   engineersTrained?: number; // Absent in old saves and matches without paired engineer duty.
   camps: Camp[];
   fieldGeneral: FieldGeneral;

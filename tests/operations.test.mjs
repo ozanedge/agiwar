@@ -332,6 +332,17 @@ test("operations controls issue real commands and the timeline seeks recorded st
       ctrl.receive(holding);
       assert.match(get("op-rally-hint").textContent,/Engineers are defending HQ/);
       const post=holding.outposts[i],guard=get("op-site-rally"),bomb=get("op-bomb");
+      const previous=holding.front.command.order;
+      post.owner=-1;
+      holding.front.command.order=plan(holding.outposts,[],holding.front.bridges,you,holding.front.command,0,"attack HQ");
+      ctrl.receive(holding);
+      assert.match(get("op-rally-hint").textContent,/Push enemy HQ.*claim neutral sites/);
+      holding.front.command.order={...plan(holding.outposts,[],holding.front.bridges,you,holding.front.command,0,"secure",i),secureSite:true};
+      ctrl.receive(holding);get("places").children[i].click();
+      assert.match(get("site-info").textContent,/engineer will follow/);
+      ctrl.receive({...holding,rally:{x:post.x,y:post.y,supply:true,until:300}});
+      assert.doesNotMatch(get("site-info").textContent,/engineer will follow/);
+      holding.front.command.order=previous;
       post.owner=you;
       ctrl.receive(holding);get("places").children[i].click();
       assert.equal(guard.hidden,false);
