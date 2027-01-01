@@ -10,7 +10,7 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {bridge,depots,hq,newFront,BOMB_COST,DEMO_COST} from "./shared/front";
   export {session} from "./server/src/session";
   export {destination,link,demolish} from "./server/src/campaign";
-  export {bridgeImpact,siteImpact} from "./apps/web/src/supply";
+  export {bridgeImpact,siteImpact,groundSupply,pushSupply} from "./apps/web/src/supply";
 `},bundle:true,loader:{".css":"empty"},format:"esm",define:{"process.env":"{}"},write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const {groundCell,targetAt,fieldOrders,menuPosition,hq,bridge}=api;
@@ -286,4 +286,79 @@ test("Combat rally at a site keeps engineers on supply duty without replacing Se
       }
     }
   }
+});
+
+test("field menu reports ground supply at the rally without restricting either order",()=>{
+  for(const you of [0,1]){
+    const s={...fixture(),you};
+    const target={kind:"ground",point:hq(1-you)};
+    const menu=describe(s,target);
+    assert.match(menu.status,/Ground isolated here/);
+    assert.match(menu.status,/26% speed/);
+    assert.match(menu.status,/30% damage/);
+    assert.ok(menu.rows.filter(r=>r.action.type==="setRally").every(r=>!r.blocked));
+    for(const i of [0,2,4,6])Object.assign(s.outposts[i],{owner:you,linked:true});
+    const name=s.outposts[you?6:0].bonus.label;
+    assert.ok(describe(s,target).status.includes(name));
+    assert.match(describe(s,{kind:"ground",point:hq(you)}).status,/Supplied by HQ/);
+  }
+});
+
+test("ground supply and capture counts agree with the server for both seats and all road states",()=>{
+  // The server's link pass is the oracle. Cache each set of owned sites,
+  // then check neutral/enemy permutations without duplicating the route solver.
+  for(const you of [0,1])for(const west of [0,60])for(const east of [0,40]){
+    const goal=hq(1-you),home=hq(you);
+    const g={you,tick:10,outposts:api.depots(),bases:[hq(0),hq(1)],front:api.newFront(2),
+      units:[goal,home,{x:260,y:home.y+(you?192:-192)},{x:260,y:home.y+(you?193:-193)},
+        ...[144,378].flatMap(x=>[294,399,400,401,504].map(y=>({x,y})))]
+        .map(point=>({...point,owner:you,unit:"tank"}))};
+    g.front.bridges=[west,east,0];
+    const linked=[],supplied=[];
+    for(let owned=0;owned<256;owned++){
+      g.outposts.forEach((a,i)=>a.owner=owned&(1<<i)?you:-1);
+      api.link(g);
+      linked[owned]=g.outposts.map(a=>a.linked);
+      supplied[owned]=!g.units[0].isolated;
+      for(const u of g.units)assert.equal(!!api.groundSupply(g,u),!u.isolated);
+    }
+    // Enumerate potential captures independently of the UI path finder.
+    const minimum=linked.map((_,owned)=>{
+      let best=Infinity;
+      for(let mask=owned;mask<256;mask++){
+        if((mask&owned)!==owned||!supplied[mask])continue;
+        best=Math.min(best,(mask^owned).toString(2).replaceAll("0","").length);
+      }
+      return best;
+    });
+    for(let state=0;state<3**8;state++){
+      let owned=0;
+      g.outposts.forEach((a,i)=>{
+        a.owner=Math.floor(state/3**i)%3-1;
+        if(a.owner===you)owned|=1<<i;
+      });
+      g.outposts.forEach((a,i)=>a.linked=linked[owned][i]);
+      const {source,missing}=api.pushSupply(g);
+      assert.equal(!!source,supplied[owned]);
+      assert.equal(missing.length,Number.isFinite(minimum[owned])?minimum[owned]:0);
+      for(const i of missing){
+        assert.equal(owned&(1<<i),0);
+        owned|=1<<i;
+        assert.equal(linked[owned][i],true,"each suggested capture must connect as it is taken");
+      }
+      assert.equal(supplied[owned],!!source||missing.length>0);
+    }
+  }
+});
+
+test("push preview prefers neutral sites and waits for ruins to reopen",()=>{
+  const s=fixture();
+  s.outposts[6].owner=1;
+  assert.deepEqual(api.pushSupply(s).missing,[7,5,3,1]);
+  s.outposts[7].ruinedUntil=s.tick+1;
+  assert.deepEqual(api.pushSupply(s).missing,[6,4,2,0]);
+  s.outposts[6].ruinedUntil=s.tick+1;
+  assert.deepEqual(api.pushSupply(s).missing,[]);
+  s.tick++;
+  assert.deepEqual(api.pushSupply(s).missing,[7,5,3,1]);
 });

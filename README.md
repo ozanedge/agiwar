@@ -34,6 +34,8 @@ Open **Operations** with M. Choose a facility or bridge to focus the camera or g
 
 A connected bridgehead or nearby ground force lets you spend 110 credits to demolish a bridge for 45 seconds. The central ford remains open for movement. Air raids cost 220 credits and take 55 seconds to rearm. The camera follows a confirmed raid through the bomb drop or interception. Pan or zoom to take control immediately. Enemy radar, rockets and other air defenses can intercept the bomber. Operations and the right-click menu warn when linked enemy radar or a spotted interceptor covers the route. Cut radar supply, disable a ground launcher or select another target. The warning uses current sightings. Hidden or moving defenses can still intercept. Weather is shared by both players. Rain slows ground units and reduces accuracy and visibility. Darkness also shortens sight.
 
+Before sending a combat rally, right-click the destination to check its ground supply. Isolated ground troops lose 26% speed and 30% damage. **Operations** shows the supply situation at the enemy HQ and how many sites are needed to connect it. **View** selects the next site without issuing an order. The preview uses current conditions at the destination. The route there can still cross isolated ground.
+
 Select a bridge in **Operations** or right-click it to preview whose sites would lose supply. A second route can keep every site connected. Select an outpost to see whether taking it would restore supply, or how many other sites depend on it. These estimates use current public ownership and bridge status.
 
 ## Unit matchups
