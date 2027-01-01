@@ -1,3 +1,4 @@
+import {armyFor} from "../../shared/doctrine";
 import { type Snapshot, createRoom, handle, startMatch, tickRoom } from "./index";
 import { gameClock } from "./time";
 import type { ClientMsg, ServerMsg } from "../../shared/types";
@@ -9,6 +10,19 @@ export function session(seed:number, started:number, player:number, solo:boolean
   const room=createRoom(players,solo,seed,solo?saved:undefined);
   let step=0;
   const queue:Order[]=[];
+  // Deployments allocate unit IDs and starting positions in sequence. When both
+  // clients opt in, let the map decide that sequence, never the first click.
+  // Hold at most one choice while the match is paused. Older logs, mixed
+  // clients, intervening orders and the deadline retain their recorded order.
+  const first=room.game.seed&1;
+  let held:{seat:number;cmd:ClientMsg}|undefined;
+  const paired=(cmd:ClientMsg)=>cmd?.type==="chooseArmyDoctrine"&&cmd.pairedStart===true&&!!armyFor(cmd.id);
+  async function flushChoice(){
+    if(!held)return;
+    const {seat,cmd}=held;
+    held=undefined;
+    await handle(room,players[seat],cmd);
+  }
   return {
     room,
     add(orders:Order[]) { queue.push(...orders); },
@@ -22,11 +36,25 @@ export function session(seed:number, started:number, player:number, solo:boolean
         while (queue.length && queue[0].elapsed<(step+1)*100) {
           const order=queue.shift()!;
           for (const cmd of JSON.parse(order.payload)) {
-            try { await handle(room,players[order.player],cmd); }
-            catch { /* Discard a malformed command for both players. */ }
+            try {
+              if(held){
+                if(order.player===first&&paired(cmd)){
+                  await handle(room,players[first],cmd);
+                  await flushChoice();
+                  continue;
+                }
+                await flushChoice();
+              }
+              if(!solo&&!room.started&&order.player!==first&&!room.chosen.some(Boolean)&&paired(cmd)){
+                held={seat:order.player,cmd};
+              }else await handle(room,players[order.player],cmd);
+            } catch { /* Discard a malformed command for both players. */ }
           }
         }
-        if (step>=200 && !room.started) startMatch(room);
+        if(step>=200&&!room.started){
+          await flushChoice();
+          startMatch(room);
+        }
         tickRoom(room);
         ++step;
         await Promise.resolve();
