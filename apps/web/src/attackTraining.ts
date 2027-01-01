@@ -3,11 +3,11 @@ import {pushIntent,splitHint} from "./noRetreat";
 import {commandFor} from "../../../shared/front";
 import {stubMix} from "../../../shared/spec";
 import type {Camp,ClientMsg,StateMsg} from "../../../shared/types";
-import {roleName,trainableFor,UNIT_STATS,type Faction,type UnitType} from "../../../shared/units";
+import {targetClass,roleName,trainableFor,UNIT_STATS,type Faction,type UnitType} from "../../../shared/units";
 import "./attackTraining.css";
 
 type Mix=Camp["production"]["mix"];
-type Snapshot={state:Pick<StateMsg,"faction"|"armyDoctrine">,attack:Camp["production"]};
+type Snapshot={state:Pick<StateMsg,"faction"|"armyDoctrine"|"units"|"you">,attack:Camp["production"]};
 type Change=Extract<ClientMsg,{type:"setMix"}>;
 
 export function orderLabel(text:string,faction:Faction){
@@ -38,6 +38,44 @@ export function attackChanges(faction:Faction,from:Mix,to:Mix):Change[]{
     .sort((a,b)=>b.weight-a.weight);
 }
 
+// Only the player's current fog-filtered view. Do not infer hidden units
+// from past sightings, HQ positions or public territory ownership.
+export function trainingContacts(s:Pick<StateMsg,"units"|"you">){
+  const counts={infantry:0,armor:0,air:0,rocketTeams:0,mobile:0,retreating:0};
+  for(const u of s.units){
+    if(u.hp<=0)continue;
+    if(u.owner===s.you){
+      if(!UNIT_STATS[u.unit].stationary)counts.mobile++;
+      if(u.retreating)counts.retreating++;
+    }else if(u.owner===1-s.you){
+      counts[targetClass(u.unit)]++;
+      if(u.unit==="rocket"||u.unit==="nod_rocket")counts.rocketTeams++;
+    }
+  }
+  return counts;
+}
+
+// Express a selected pair in percentage points. Leave other allocations
+// alone, rounding fractional shares only when tuning a non-percent mix.
+export function splitPair(mix:Mix,left:UnitType,right:UnitType){
+  const active=(Object.keys(mix) as UnitType[]).filter(u=>(mix[u]??0)>0);
+  if(left===right||!active.includes(left)||!active.includes(right))return;
+  const total=active.reduce((sum,u)=>sum+mix[u]!,0);
+  const fixed:Mix={};
+  let available=100;
+  for(const u of active)if(u!==left&&u!==right){
+    const share=Math.max(1,Math.round(mix[u]!*100/total));
+    fixed[u]=share;
+    available-=share;
+  }
+  if(available<2)return;
+  const initial=Math.max(1,Math.min(available-1,Math.round(mix[right]!*100/total)));
+  return {available,initial,adjust:(value:number):Mix=>{
+    if(!Number.isInteger(value)||value<1||value>=available||value===initial)return mix;
+    return {...fixed,[left]:available-value,[right]:value};
+  }};
+}
+
 export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefined,send:(cmd:Change)=>void){
   const dialog=document.createElement("dialog");
   dialog.id="attack-training";
@@ -45,13 +83,41 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
   dialog.innerHTML=`
     <h2 id="training-heading">Attack training</h2>
     <p class="training-budget"></p>
-    <p>Choose one or more units to split spending evenly. Intel, Defense and Builder keep their orders.</p>
+    <section class="training-intel" aria-label="Battlefield">
+      <strong>Enemy in sight</strong>
+      <div class="training-contacts">
+        <div><b class="training-infantry"></b>Infantry<small class="training-teams"></small></div>
+        <div><b class="training-armor"></b>Armor &amp; defenses</div>
+        <div><b class="training-air"></b>Aircraft</div>
+      </div>
+      <div class="training-force"></div>
+    </section>
+    <p>Adding or removing a unit splits spending evenly. Fine-tune two units below.</p>
     <div class="training-options"></div>
+    <section class="training-tune" aria-label="Adjust spending">
+      <select class="training-pair" aria-label="Units to adjust"></select>
+      <div class="training-labels"><span class="training-left"></span><span class="training-right"></span></div>
+      <input type="range" min="1" step="1" class="training-slider">
+    </section>
     <p class="training-status" role="status"></p>
     <footer><button class="training-reset">Army default</button><button class="training-cancel">Cancel</button><button class="training-apply">Apply to Attack</button></footer>`;
   dialog.onkeydown=e=>e.stopPropagation();
   document.body.appendChild(dialog);
   const get=<T extends HTMLElement=HTMLElement>(name:string)=>dialog.querySelector<T>(".training-"+name)!;
+  function update(state:Pick<StateMsg,"units"|"you">){
+    if(!dialog.open)return;
+    const {infantry,armor,air,rocketTeams,mobile,retreating}=trainingContacts(state);
+    const teams=rocketTeams+" rocket "+(rocketTeams===1?"team":"teams");
+    function show(key:string,value:string|number){
+      const node=get(key);
+      if(node.textContent!==String(value))node.textContent=String(value);
+    }
+    show("infantry",infantry);
+    show("armor",armor);
+    show("air",air);
+    show("teams",teams);
+    show("force","Your mobile units · "+mobile+" total · "+retreating+" retreating");
+  }
   const apply=get<HTMLButtonElement>("apply");
   const reset=get<HTMLButtonElement>("reset");
   get("cancel").onclick=()=>dialog.close();
@@ -75,11 +141,53 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       row.onclick=()=>{
         const active=roster.filter(u=>u===unit ? !mix[u] : !!mix[u]);
         mix=Object.fromEntries(active.map(u=>[u,100]));
-        refresh();
+        setPairs();
       };
       options.appendChild(row);
       return row;
     });
+    const select=get<HTMLSelectElement>("pair"),slider=get<HTMLInputElement>("slider");
+    function setPairs(){
+      refresh();
+      const active=roster.filter(u=>mix[u]);
+      const pairs:[UnitType,UnitType][]=[];
+      select.replaceChildren();
+      for(const [i,left] of active.entries())for(const right of active.slice(i+1)){
+        const option=document.createElement("option");
+        option.textContent=UNIT_STATS[left].label+" / "+UNIT_STATS[right].label;
+        option.value=String(pairs.length);
+        select.appendChild(option);
+        pairs.push([left,right]);
+      }
+      const tune=get("tune");
+      tune.hidden=!pairs.length;
+      select.hidden=pairs.length<=1;
+      if(!pairs.length){select.onchange=null;slider.oninput=null;return;}
+      // Start with rockets and the basic infantry if both are in training.
+      select.value=String(Math.max(0,pairs.findIndex(([l,r])=>l===roster[0]&&r===roster[4])));
+      function choose(){
+        const [left,right]=pairs[Number(select.value)];
+        const split=splitPair(mix,left,right);
+        if(!split){slider.disabled=true;slider.oninput=null;return;}
+        slider.disabled=false;
+        slider.max=String(split.available-1);
+        slider.value=String(split.initial);
+        const a=UNIT_STATS[left].label,b=UNIT_STATS[right].label;
+        slider.setAttribute("aria-label","Adjust spending between "+a+" and "+b);
+        function labels(){
+          const total=roster.reduce((sum,u)=>sum+(mix[u]??0),0);
+          const l=a+" "+Math.round(100*mix[left]!/total)+"%";
+          const r=b+" "+Math.round(100*mix[right]!/total)+"%";
+          get("left").textContent=l;
+          get("right").textContent=r;
+          slider.setAttribute("aria-valuetext",l+", "+r);
+        }
+        slider.oninput=()=>{mix=split.adjust(slider.valueAsNumber);labels();refresh();};
+        labels();
+      }
+      select.onchange=choose;
+      choose();
+    }
     function refresh(){
       const total=roster.reduce((sum,u)=>sum+(mix[u]??0),0);
       rows.forEach((row,i)=>{
@@ -91,7 +199,7 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       get("status").textContent=total?"Battle continues. Staff orders can change training later.":"Select at least one unit.";
     }
     reset.disabled=!army||army.roster!==faction;
-    reset.onclick=()=>{if(army){mix=army.attackMix;refresh();}};
+    reset.onclick=()=>{if(army){mix=army.attackMix;setPairs();}};
     apply.onclick=()=>{
       const live=read();
       if(!live||live.state.armyDoctrine!==armyDoctrine||live.state.faction!==faction||
@@ -105,8 +213,9 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       changes.forEach(cmd=>send(cmd));
       dialog.close();
     };
-    refresh();
+    setPairs();
     dialog.showModal();
+    update(snapshot.state);
   };
-  return ()=>{if(dialog.open)dialog.close();};
+  return {close(){if(dialog.open)dialog.close();},update};
 }

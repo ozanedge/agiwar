@@ -317,7 +317,7 @@ let engine: Worker;
 function goHome() { writeSave(null); location.replace("/"); }
 const leave = leaveBattle(solo, () => sendCmd({type:"surrender"}), goHome);
 function disconnected(reason:string) {
-  closeTraining();
+  trainingDialog.close();
   recipes.close();
   if(leave.finished || leave.finish())return;
   menu.close();
@@ -359,6 +359,7 @@ function connect() {
         (document.getElementById("leave-battle") as HTMLButtonElement).disabled=false;
       }
       latestState = msg;
+      trainingDialog.update(msg);
       if (viewButton.disabled && !contextLost) viewButton.disabled=false;
       // Leave the HUD and live controls independent of the graphics device.
       updateHud(msg); updateInventory(msg);
@@ -373,7 +374,7 @@ function connect() {
     else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
     else if (msg.type === "gameover") {
-      closeTraining();
+      trainingDialog.close();
       recipes.close();
       if (solo) writeSave(null);
       if (leave.finish()) return;
@@ -2828,7 +2829,7 @@ setInterval(() => { if (latestCamps.length) syncCommanders(); }, 250); // live c
 
 // ---- interactive Sankey: Income → Attack/Intel/Defense/Savings → unit outputs ----
 const NS = "http://www.w3.org/2000/svg";
-const closeTraining=attackTraining(document.querySelector<HTMLButtonElement>("#edit-attack")!,()=>{
+const trainingDialog=attackTraining(document.querySelector<HTMLButtonElement>("#edit-attack")!,()=>{
   const attack=latestCamps.find(c=>c.id==="aggressive")?.production;
   if(latestState&&attack&&!awaitingStart&&!leave.finished&&!document.body.classList.contains("in-replay")){
     return {state:latestState,attack};
