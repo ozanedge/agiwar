@@ -1,5 +1,6 @@
 import {bridgeImpact,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
+import {raidRisk} from "./raidRisk";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
 import {BOMB_COST,CAP,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
@@ -32,7 +33,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div id="places"></div></div>
   <section>
     <div class="ops-part"><h3 id="site-name"></h3><p id="site-info"></p>
-    <div class="ops-row"><button id="op-action"></button><button id="op-bomb"></button><button id="op-see">Focus</button></div>
+    <div class="ops-row"><button id="op-action"></button><button id="op-bomb" aria-describedby="op-risk"></button><button id="op-see">Focus</button></div>
+    <p id="op-risk"></p>
     <p id="op-result" role="status"></p></div>
     <div class="ops-part"><h3>Field command</h3><div class="ops-row" id="leadership"><button>Mercer</button><button>Reyes</button><button>Vance</button></div>
     <p id="op-style"></p><div id="op-phase"></div><p id="op-path"></p>
@@ -48,7 +50,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
-    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
+    <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
     <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
@@ -303,6 +305,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const node=s.outposts[selected];
     const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;
     bomb.hidden=!node;
+    const danger=node&&node.owner!==p&&node.ruinedUntil<=s.tick?raidRisk(s,node):undefined;
+    $("op-risk").textContent=danger?"Raid risk · "+danger.warning+". "+danger.advice:"";
     if(node){
       const ruined=node.ruinedUntil>s.tick;
       $("site-name").textContent=node.bonus.label+" · "+(ruined?"Ruins":node.owner<0?"Neutral":node.owner===p?"Friendly":"Hostile");

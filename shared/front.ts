@@ -1,4 +1,4 @@
-import {UNIT_STATS,disabledTicksLeft} from "./units.js";
+import {UNIT_STATS,canTargetAir,disabledTicksLeft} from "./units.js";
 import type {Outpost, UnitState} from "./types";
 export type Point = { x:number; y:number };
 export const CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
@@ -93,6 +93,15 @@ export const timeCode=(t:number)=>Math.floor(t/600)+":"+String(Math.floor(t/10)%
 export function flyingAt(f:Flight,t:number){
   const k=Math.min(1,Math.max(0,(t-f.start)/(f.end-f.start)));
   return {x:f.origin.x+(f.x-f.origin.x)*k,y:f.origin.y+(f.y-f.origin.y)*k};
+}
+
+// A bomber is checked at each flight tick. The client passes only spotted
+// units, while the simulation resolves actual positions on that tick.
+export function coveringRadar(posts:Outpost[],owner:number,at:Point) {
+  return posts.find(a=>a.owner===1-owner&&a.linked&&a.facility==="Radar"&&dist(a,at)<114);
+}
+export function coveringUnit(units:UnitState[],owner:number,at:Point,tick:number) {
+  return units.find(u=>u.owner!==owner&&u.hp>0&&!disabledTicksLeft(u,tick)&&canTargetAir(u.unit)&&dist(at,u)<45);
 }
 
 // Score candidate objectives by marginal connectivity, exposure, time to contact

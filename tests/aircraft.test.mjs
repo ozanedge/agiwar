@@ -6,6 +6,8 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from "./shared/units";
   export * from "./server/src/sim";
   export {strike,beforeTick} from "./server/src/campaign";
+  export {raidRisk} from "./apps/web/src/raidRisk";
+  export {RAID_TICKS,hq} from "./shared/front";
   export {flightHeight} from "./apps/web/src/weapons";
   export {recordImpact} from "./apps/web/src/warfx";
 `},bundle:true,format:"esm",define:{"process.env":"{}"},write:false});
@@ -110,5 +112,36 @@ test("all launcher types also intercept strategic raids without bomb damage",()=
     assert.ok(f.stopped);
     assert.equal(g.front.flights.length,0);
     assert.equal(post.hp,post.maxHp);
+  }
+});
+
+test("public radar forecasts match bomber interception across all targets and both starts",()=>{
+  for(const you of [0,1])for(const mask of [0,1,2,3])for(let i=0;i<game.outposts.length;i++){
+    const g={...game,tick:0,units:[],...structuredClone({players:game.players,outposts:game.outposts,front:game.front})};
+    const radars=g.outposts.filter(a=>a.facility==="Radar");
+    assert.equal(radars.length,2);
+    radars.forEach((a,j)=>Object.assign(a,{owner:1-you,linked:!!(mask&(1<<j))}));
+    g.players[you].resources=500;
+    const hint=api.raidRisk({you,tick:g.tick,...api.computeVisibleState(g,you)},g.outposts[i]);
+    assert.equal(api.strike(g,you,i),"");
+    const f=g.front.flights[0];
+    for(g.tick=1;g.tick<=api.RAID_TICKS;g.tick++)api.beforeTick(g);
+    assert.equal(!!hint,f.stopped,`seat ${you} radar ${mask} target ${i}`);
+  }
+});
+
+test("a hidden flak tower can still stop a raid without being exposed by the warning",()=>{
+  for(const you of [0,1]){
+    const g={...game,tick:0,units:[],...structuredClone({players:game.players,outposts:game.outposts,front:game.front})};
+    const idx=you?7:0,post=g.outposts[idx],home=api.hq(you);
+    g.players[you].resources=500;
+    g.units.push({unit:"flakTower",owner:1-you,hp:10,id:1,x:(post.x+home.x)/2,y:(post.y+home.y)/2});
+    const view=api.computeVisibleState(g,you);
+    assert.equal(view.units.length,0);
+    assert.equal(api.raidRisk({you,tick:g.tick,...view},post),undefined);
+    assert.equal(api.strike(g,you,idx),"");
+    const f=g.front.flights[0];
+    for(g.tick=1;g.tick<=api.RAID_TICKS;g.tick++)api.beforeTick(g);
+    assert.equal(f.battery?.unit,"flakTower");
   }
 });

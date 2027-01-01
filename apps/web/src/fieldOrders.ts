@@ -1,3 +1,4 @@
+import {raidRisk} from "./raidRisk";
 import {bridgeImpact,siteImpact} from "./supply";
 import {forgePlan} from "../../../shared/armory";
 import {contacts,DISABLE_TICKS,WEAPONS} from "../../../shared/fireSupport";
@@ -122,6 +123,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       rows.push({label:own?"Defend site":"Secure site",icon:own?"shield":"flag",action:front(own?"defend":"secure",t.index),
         blocked:ruins?"Site in ruins":undefined});
       if(!own)rows.push({label:"Air raid",icon:"plane",detail:BOMB_COST+" cr",action:front("strike",t.index),
+        hint:ruins?undefined:raidRisk(s,a)?.warning,
         blocked:ruins?"Site in ruins":raidPending?"Launching":cmd.nextStrike>s.tick?"Rearming · "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":funds(BOMB_COST)});
       map(t.index);
       break;
