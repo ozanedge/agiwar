@@ -13,7 +13,7 @@ Pick a card to deploy in solo or multiplayer. The 15-second countdown defaults t
 
 ## Forge ultimates
 
-Each army has 15 artifact combinations. The order of two artifacts doesn't matter. Select one to see the possible results on the other cards, then select a second to inspect the wave. Only **Forge** spends artifacts. Each pair deploys immediately and repeats every 60 seconds while there is room under the unit cap.
+Each army has 15 artifact combinations. The order of two artifacts doesn't matter. The Artifacts counter shows how many times you can forge with your current stock, including cards on the bench. Each new pair of drops gives you another forge. Select one card to see results on available partners, then select a second to inspect the wave. Only **Forge** spends artifacts. Each pair deploys immediately and repeats every 60 seconds while there is room under the unit cap.
 
 | Army | What the forge deploys | Two Ironcores | Two Sparkcells |
 | --- | --- | --- | --- |

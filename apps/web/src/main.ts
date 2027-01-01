@@ -12,6 +12,7 @@ import {commandDock} from "./dock";
 import { sheets, sheetFor, type UnitSheet } from "./unitSheets";
 import { projModel } from "./unitProjection";
 import { forgePreview } from "./forgePreview";
+import { forgeStock } from "./forgeStock";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
 // agiwar web client: renders the server-authoritative snapshot and sends sparse commands.
@@ -426,10 +427,28 @@ function updateInventory(s: StateMsg) {
   const inv = s.artifacts ?? [0, 0, 0, 0, 0];
   // A newly harvested artifact updates the counts without interrupting the turntable.
   const identity = s.faction + "|" + s.armyDoctrine;
+  let stock=forgeStock(inv,slotA,slotB);
+  if(!stock){
+    // Confirmation can arrive after another selection on a slow connection.
+    resetForge();
+    stock=forgeStock(inv,null,null)!;
+  }
   const pair = identity + "|" + slotA + "," + slotB;
   const sig = inv.join(",") + "|" + pair;
-  if (sig !== lastCardSig) { lastCardSig = sig; renderCards(inv); }
-  if (pair !== lastForgeSig) { lastForgeSig = pair; renderForge(); }
+  if (sig !== lastCardSig) {
+    lastCardSig = sig;
+    renderCards(inv,stock);
+    const amount=stock.pairs+(stock.pairs===1?" forge":" forges");
+    const count=document.getElementById("forge-stock")!;
+    if(count.textContent!==amount)count.textContent=amount;
+    const tab=document.querySelector<HTMLButtonElement>('[data-opens="right"]')!;
+    if(stock.pairs)tab.dataset.ready=String(stock.pairs);
+    else delete tab.dataset.ready;
+    tab.title="Artifacts and forge (A) · "+amount+" available";
+    tab.setAttribute("aria-label",tab.title);
+  }
+  const bench=pair+"|"+(stock.pairs>0);
+  if (bench !== lastForgeSig) { lastForgeSig = bench; renderForge(stock.pairs); }
   const us = s.ultimates ?? [];
   const usig = identity + "|" + us.map((u) => u.id).join(",");
   if (usig !== lastUltSig) { lastUltSig = usig; renderUlts(us); }
@@ -440,13 +459,15 @@ function updateInventory(s: StateMsg) {
     r.secs.textContent = Math.max(0, Math.ceil((1 - cd) * (ult?.intervalSec ?? 60))) + "s";
   }
 }
-function renderCards(inv: number[]) {
+function renderCards(inv:number[],stock:NonNullable<ReturnType<typeof forgeStock>>) {
   invGrid.replaceChildren();
-  const single = slotA === null ? slotB : slotB === null ? slotA : null;
-  const partner = single === null ? null : ARTIFACTS[single];
   ARTIFACTS.forEach((a, i) => {
-    const have = inv[i] ?? 0, used = usedOf(i), avail = have - used;
+    const have = inv[i] ?? 0, used = usedOf(i), avail=stock.free[i]??0;
+    const single=stock.partnerFor(i);
+    const partner=single===null?null:ARTIFACTS[single];
     const el = document.createElement("button");
+    el.disabled=avail===0;
+    el.setAttribute("aria-label",a.name+", "+avail+" available"+(used?", "+used+" selected":""));
     const result = partner && myPlan(ultimateFor(partner.id,i));
     if (partner && result) {
       el.title = partner.name+" + "+a.name+" · "+waveName(result)+" · "+roleName(result.unit);
@@ -469,7 +490,7 @@ function slotHtml(t: number | null): string {
 function myPlan(ult: Ultimate) {
   return forgePlan(ult.id, latestState?.armyDoctrine, latestState?.faction ?? "anthropic");
 }
-function renderForge() {
+function renderForge(pairs:number) {
   forgeView?.destroy();
   forgeView = null;
   forgeEl.replaceChildren();
@@ -507,8 +528,9 @@ function renderForge() {
   } else {
     const hint=document.createElement("span");
     hint.className="fb";
-    hint.textContent = slotA != null || slotB != null
-      ? "Choose a second artifact. Each card shows what it will forge."
+    hint.textContent = pairs===0 ? "You need two artifacts. New drops arrive near HQ."
+      : slotA != null || slotB != null
+      ? "Choose a second artifact. Available cards show what they forge."
       : army ? "Combine two artifacts to deploy "+army.forges+". Matching pairs work too."
       : "Select two artifacts to preview a unit. You can use two of the same kind.";
     prev.append(hint);
