@@ -28,7 +28,7 @@ const BUILD_RADIUS = Number(process.env.BUILD_RADIUS ?? DEFAULT_BUILD_RADIUS); /
 
 const wallClock = () => gameClock.now;
 
-interface Member { ws: Receiver; player: number; engineerPairs?: boolean }
+interface Member { ws: Receiver; player: number; engineerPairs?: boolean; secureDuty?: boolean }
 interface Room {
   id: number;
   game: GameState;
@@ -234,6 +234,10 @@ export function startMatch(room: Room) {
   if (room.bot || room.members.every(m => m.engineerPairs)) {
     for (const player of g.players) player.engineersTrained = 0;
     for (const u of g.units) registerEngineer(g, u);
+  }
+  // A v50 client understands HQ escort pairs but has no neutral-site priority.
+  if (room.bot || room.members.every(m => m.secureDuty)) {
+    for (const player of g.players) player.secureDuty = true;
   }
   room.started = true;
   if(room.bot)room.game.front.commands[1].leader=(["Vance","Reyes","Mercer"] as const)[room.game.seed%3];
@@ -495,6 +499,7 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     if (army) {
       // Only the ID selects a new army. A second roster cannot be layered on top.
       member.engineerPairs = msg.pairedStart === true && msg.engineerPairs === true;
+      member.secureDuty = member.engineerPairs && msg.secureDuty === true;
       deploy(g,player,army);
     } else if (legacyBuild(msg.id) && msg.faction && FACTIONS.includes(msg.faction)) {
       setFaction(g,player,msg.faction);

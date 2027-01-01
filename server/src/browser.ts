@@ -112,6 +112,6 @@ self.onmessage=({data}:MessageEvent)=>{
       else if(data.type==="queueInvest"||data.type==="invest")saveProgress();
     }
     else if(data.type==="surrender") pending.splice(0,pending.length,data);
-    else if(JSON.stringify(data).length<12000 && pending.length<50) pending.push(data.type==="chooseArmyDoctrine"?{...data,pairedStart:true,engineerPairs:true}:data);
+    else if(JSON.stringify(data).length<12000 && pending.length<50) pending.push(data.type==="chooseArmyDoctrine"?{...data,pairedStart:true,engineerPairs:true,secureDuty:true}:data);
   }
 };

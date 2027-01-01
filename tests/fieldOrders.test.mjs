@@ -505,3 +505,12 @@ test("Operations lets either side rally to held sites without changing the Defen
     for(const index of [-1,8,9])assert.equal(api.siteRally(s,index),null);
   }
 });
+
+test("Attack HQ points to Combat rally only while neutral sites can draw engineers",()=>{
+  const s=fixture(),target={kind:"base",owner:1,point:hq(1)};
+  s.bases.push({...hq(1),owner:1,hp:400,maxHp:400});
+  assert.match(choice(s,target,"attack").hint,/Combat rally prioritizes supply/);
+  assert.deepEqual(choice(s,target,"supply").action,{type:"setRally",...hq(1),supply:true});
+  for(const a of s.outposts)a.owner=0;
+  assert.equal(choice(s,target,"attack").hint,undefined);
+});

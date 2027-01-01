@@ -173,7 +173,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       title=own?"Your headquarters":"Enemy headquarters";tone=side(t.owner);
       status=Math.ceil(base.hp)+" / "+base.maxHp+" HP";
       rows.push({label:own?"Defend HQ":"Attack HQ",icon:own?"shield":"attack",action:front(own?"defendHQ":"attackHQ",t.owner),
-        hint:own?"Engineers defend too. Combat rally lets them claim sites.":undefined});
+        hint:own?"Engineers defend too. Combat rally lets them claim sites.":
+          rallyDuty(s).open?"Engineers can join the assault. Combat rally prioritizes supply.":undefined});
       rally();
       break;
     }
