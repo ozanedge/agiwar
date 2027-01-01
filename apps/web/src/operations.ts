@@ -80,6 +80,23 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   bg.width=260;bg.height=400;
   const marks:Mark[]=[],frames:StateMsg[]=[],highlights:Report[]=[];
   let state:StateMsg|undefined,preview:Order|null=null,selected=-1,watch=false,over=false,playing=false,paused=false;
+  // A short-lived receipt for the player's own unqueued Secure order. Review can
+  // already have picked another automatic objective by the next visible frame.
+  let captured:{index:number;until:number}|undefined;
+  function trackCapture(s:StateMsg){
+    const before=state,op=s.front.command.order;
+    if(!before||before.seed!==s.seed||before.you!==s.you||s.tick<before.tick||over||playing||activeRally(s)){
+      captured=undefined;
+      return;
+    }
+    const last=before.front.command.order;
+    if(last?.secureSite&&!last.queue.length&&!activeRally(before)&&s.tick-before.tick<=40&&
+       before.outposts[last.focus]?.owner===-1&&s.outposts[last.focus]?.owner===s.you){
+      captured={index:last.focus,until:s.tick+100};
+    }
+    if(captured&&(s.tick>=captured.until||!siteRally(s,captured.index)||
+       (op?.manual&&(!op.secureSite||op.focus!==captured.index||op.queue.length))))captured=undefined;
+  }
   let target:Point|null=null,lastSwap=-100,stamp=0,lastFrame=0,position=0,speed=1,seed=-1,frameIndex=0,lastRecorded=-1;
   function buildMap(s:StateMsg){
     const c=bg.getContext("2d")!;
@@ -254,7 +271,12 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(dialog.open){dialog.close();return;}
     if(!state||playing||over||$("doctrine")||$("standby"))return;
     const i=state.front.command.order?.focus??-1;
-    choose(selected>=0?selected:i>=0?i:state.you?0:6);
+    // Follow the visible capture receipt only. Keep the current selection while
+    // the player is already inspecting the map or responding to an alert.
+    if(captured&&!preview&&!homeContacts(state)&&!incomingStrike(state)&&!incomingRaid(state)){
+      choose(captured.index);
+      $("site-name").focus();
+    }else choose(selected>=0?selected:i>=0?i:state.you?0:6);
   }
   for(const id of ["ops-open","control-score","scope"])$(id).onclick=toggle;
   const dispatch=$("dispatch"),mapAlert=$("op-incoming");
@@ -412,6 +434,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const op=preview??cmd.order;
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
     const incoming=incomingStrike(s)??incomingRaid(s),showContacts=!!contacts&&!incoming&&!preview;
+    const receipt=captured&&!incoming&&!contacts&&!preview&&!playing&&!over?s.outposts[captured.index]:undefined;
     dispatch.classList.toggle("incoming",!!incoming);
     dispatch.classList.toggle("home-contact",showContacts);
     const heading=dispatch.querySelector("b")!,detail=dispatch.querySelector("span")!;
@@ -430,6 +453,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       mapAlert.title=dispatch.title=incoming.title;
       mapAlert.setAttribute("aria-label",incoming.title);
       dispatch.setAttribute("aria-label",incoming.title);
+    }else if(receipt){
+      heading.textContent=receipt.bonus.label.toUpperCase();
+      detail.textContent=receipt.linked?"Taken · Hold or push · M":"Taken · Supply cut · M";
+      dispatch.title="Open orders for "+receipt.bonus.label;
+      dispatch.setAttribute("aria-label",dispatch.title+" · Captured · "+detail.textContent);
     }else{
       heading.textContent=showContacts?contacts.label.toUpperCase():(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
       detail.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
@@ -461,7 +489,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       $("site-info").textContent=(ruined?"Rebuilds in "+Math.ceil((node.ruinedUntil-s.tick)/10)+"s":node.owner<0?"Capture "+Math.floor(100*node.capProgress)+"%":(node.linked?"Supplied":"Isolated")+" · "+Math.ceil(node.hp)+" HP")+" · "+benefit[node.facility]+".";
       const impact=!ruined&&siteImpact(s,selected);
       if(impact)$("site-info").textContent+=" "+impact+".";
-      if(guard)$("site-info").textContent+=" Defend brings engineers too. Combat rally lets them claim neutral sites.";
+      if(receipt===node){
+        $("site-info").textContent+=node.linked
+          ?" Combat rally guards here for 30s. Push enemy HQ sends combat units ahead. Defend brings engineers too."
+          :" Check the supply route to your HQ. Defend brings engineers too.";
+      }else if(guard)$("site-info").textContent+=" Defend brings engineers too. Combat rally lets them claim neutral sites.";
       if(!flag&&!preview&&op?.secureSite&&op.focus===selected&&node.owner<0&&!ruined)
         $("site-info").textContent+=" An available engineer will follow this route.";
       action.textContent=node.owner===p?"Defend":"Secure";
@@ -513,6 +545,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("reports").textContent=cmd.reports.slice(0,6).map(r=>timeCode(r.tick)+"  "+r.text).join("\n");
   }
   function receive(s:StateMsg){
+    trackCapture(s);
     state=s;stamp=performance.now();
     if(s.seed!==seed)buildMap(s);
     const own=s.front.flights.find(f=>!f.shell&&f.owner===s.you);

@@ -427,6 +427,68 @@ test("operations controls issue real commands and the timeline seeks recorded st
     assert.equal(shown.at(-1)[0],2,"nearest recorded frame before the highlight lead-in");
     get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
     assert.equal(get("controls").inert,false);
+
+    // Capture can be visible one frame after automatic review replaced the order.
+    for(const you of [0,1]){
+      const i=you?0:7,away=you?780:20,posts=depots(),f=newFront(4),cmd=f.commands[you];
+      const orders=[];
+      const ui=operations(get("stage"),m=>orders.push(m),()=>camera,noop,noop);
+      cmd.order={...plan(posts,[],f.bridges,you,cmd,0,"Secure",i),secureSite:true};
+      const start={...s,seed:4,tick:90,you,units:[],outposts:posts,rally:null,
+        front:{...f,command:cmd,strength:0,isolated:0}};
+      const after=structuredClone(start);
+      after.tick=94;
+      const site=after.outposts[i];
+      site.owner=you;site.linked=true;
+      after.front.command.order=plan(after.outposts,[],f.bridges,you,cmd,94);
+      const banner=get("dispatch"),text=()=>banner.querySelector("span").textContent;
+      get("order-input").value="";
+      ui.receive(start);
+      ui.choose(i^1);
+      const previous=get("site-name").textContent;
+      ui.receive(after);
+      assert.equal(get("site-name").textContent,previous,"do not hijack inspection");
+      assert.equal(orders.length,0);
+      assert.match(text(),/Taken.*Hold or push/);
+      assert.ok(banner["aria-label"].includes(site.bonus.label));
+      get("close-map").click();banner.click();
+      assert.ok(get("site-name").textContent.includes(site.bonus.label));
+      assert.match(get("site-info").textContent,/Combat rally guards.*Push enemy HQ/);
+      assert.equal(orders.length,0,"opening the receipt only views the site");
+      const cut=structuredClone(after);
+      cut.outposts[i].linked=false;
+      ui.receive(cut);
+      assert.match(text(),/Supply cut/);
+      assert.match(get("site-info").textContent,/supply route/);
+      ui.receive({...after,units:[{owner:1-you,x:260,y:800-away,hp:20,unit:"tank"}]});
+      assert.match(banner.querySelector("b").textContent,/NEAR HQ/);
+      ui.receive({...after,front:{...after.front,salvos:[{owner:1-you,weapon:"siege",start:94,x:260,y:800-away}]}});
+      assert.match(banner.querySelector("b").textContent,/INCOMING/);
+      ui.receive({...after,tick:193});
+      assert.match(text(),/Taken/);
+      get("op-push").click();
+      assert.deepEqual(orders,[{type:"setRally",x:260,y:away,supply:true}]);
+      ui.receive({...after,tick:194});
+      assert.doesNotMatch(text(),/Taken/);
+      for(const mutate of [
+        (a,b)=>{a.front.command.order.queue=["Attack HQ"];},
+        (a,b)=>{delete a.front.command.order.secureSite;},
+        (a,b)=>{b.outposts[i].owner=1-you;},
+        (a,b)=>{b.outposts[i].hp=0;},
+        (a,b)=>{b.rally={x:260,y:away,supply:true,until:200};},
+        (a,b)=>{b.front.command.order=plan(b.outposts,[],f.bridges,you,cmd,94,"Defend HQ");},
+        (a,b)=>{b.tick=200;}
+      ]){
+        const a=structuredClone(start),b=structuredClone(after);
+        mutate(a,b);ui.receive(a);ui.receive(b);
+        assert.doesNotMatch(text(),/Taken/);
+      }
+      ui.receive(start);ui.receive(after);
+      const lost=structuredClone(after);lost.outposts[i].owner=1-you;
+      ui.receive(lost);
+      assert.doesNotMatch(text(),/Taken/);
+      assert.equal(orders.length,1);
+    }
   }finally{delete globalThis.document;delete globalThis.window;delete globalThis.HTMLTextAreaElement;delete globalThis.HTMLInputElement;}
 });
 
