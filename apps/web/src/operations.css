@@ -185,3 +185,11 @@ body #doctrine{position:fixed;z-index:76;background:radial-gradient(ellipse at c
   #stage #support-camera #support-view{display:none}
   #app #stage #overview{width:64px}
 }
+
+#operations #op-risk.covered{border-color:#68d7bd;color:#b7f0de;background:#68d7bd0d}
+#operations #places button:is([data-air="open"],[data-air="inbound"])::before{
+  content:"!";position:absolute;right:-8px;top:-8px;display:grid;place-items:center;
+  width:17px;height:17px;border-radius:50%;font:bold 14px/1 system-ui;color:#161b1d;
+  background:#ffce80;box-shadow:0 0 0 2px #05121c;pointer-events:none
+}
+#operations #places button[data-air="inbound"]::before{background:#ff9582}

@@ -1,4 +1,4 @@
-import {raidRisk} from "./raidRisk";
+import {raidDefense,raidRisk} from "./raidRisk";
 import {rallyDuty} from "./rallyDuty";
 import {bridgeImpact,rallySupply,siteImpact} from "./supply";
 import {forgePlan} from "../../../shared/armory";
@@ -146,6 +146,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const impact=!ruins&&siteImpact(s,t.index);
       if(impact)status+=" · "+impact;
       rows.push({label:own?"Defend site":"Secure site",icon:own?"shield":"flag",action:front(own?"defend":"secure",t.index),
+        hint:own?raidDefense(s,a)?.label:undefined,
         blocked:ruins?"Site in ruins":undefined});
       if(!own)rows.push({label:"Air raid",icon:"plane",detail:BOMB_COST+" cr",action:front("strike",t.index),
         hint:ruins?undefined:raidRisk(s,a)?.warning,
