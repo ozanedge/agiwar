@@ -89,12 +89,12 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
   const map=(index:number)=>rows.push({label:"View in Operations",icon:"map",action:{type:"operations",index}});
   const side=(owner:number)=>owner<0?"Neutral":owner===p?"Friendly":"Enemy";
   const funds=(cost:number)=>s.resources<cost?"Need "+(cost-s.resources)+" more credits":undefined;
-  const rally=()=>{
+  const rally=(scope:"both"|"combat"="both")=>{
     const x=Math.round(point.x),y=Math.round(point.y);
     if(!inMap(s,{x,y}))return;
     rows.push({label:"Combat rally",icon:"supply",detail:"30s",hint:"Engineers take neutral sites",
       action:{type:"setRally",x,y,supply:true}});
-    rows.push({label:"Rally everyone",icon:"flag",detail:"30s",hint:"Bring engineers to the flag",
+    if(scope==="both")rows.push({label:"Rally everyone",icon:"flag",detail:"30s",hint:"Bring engineers to the flag",
       action:{type:"setRally",x,y}});
   };
   switch(t.kind){
@@ -115,6 +115,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
     case "post": {
       const a=s.outposts[t.index];
       if(!a||a.owner!==t.owner)return null;
+      point={x:a.x,y:a.y};
       const own=a.owner===p,ruins=a.ruinedUntil>s.tick;
       title=a.bonus.label;tone=side(a.owner);
       status=ruins?"Rebuilding · "+Math.ceil((a.ruinedUntil-s.tick)/10)+"s":tone+(a.owner<0?"":" · "+Math.ceil(a.hp)+" HP");
@@ -125,6 +126,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       if(!own)rows.push({label:"Air raid",icon:"plane",detail:BOMB_COST+" cr",action:front("strike",t.index),
         hint:ruins?undefined:raidRisk(s,a)?.warning,
         blocked:ruins?"Site in ruins":raidPending?"Launching":cmd.nextStrike>s.tick?"Rearming · "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":funds(BOMB_COST)});
+      rally("combat");
       map(t.index);
       break;
     }
@@ -161,11 +163,20 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
   }
   const x=Math.round(point.x),y=Math.round(point.y);
   if(!lift&&inMap(s,{x,y}))for(const weapon of ["cluster","siege"] as const){
-    const w=WEAPONS[weapon],n=contacts(p,s.units,s.outposts,{x,y},w.radius);
-    const count=n.infantry+n.armor+n.building;
+    const w=WEAPONS[weapon];
+    // Sites take damage, but only surviving units (including turrets) get a timer.
+    const n=contacts(p,s.units,[],{x,y},w.radius);
+    const sites=contacts(p,[],s.outposts,{x,y},w.radius).building;
+    const units=n.infantry+n.armor+n.building,count=units+sites;
+    const heavy=n.armor+n.building+sites;
+    const specialty=weapon==="cluster"?n.infantry+" infantry":
+      heavy+(heavy===1?" vehicle or building":" vehicles or buildings");
+    const targets=units?count+" in zone · "+specialty:sites+(sites===1?" outpost":" outposts")+" in zone";
+    const timing=(w.impacts.length>1?w.impacts.length+" waves from ":"Impact in ")+w.impacts[0]/10+"s";
+    const effect=units?DISABLE_TICKS/10+"s unit disable":"Damage only";
     const wait=(cmd.nextSalvo??0)-s.tick;
     rows.push({label:w.name,icon:weapon,detail:w.cost+" cr",action:{type:"fireSupport",weapon,x,y},
-      hint:w.specialty+" · "+(weapon==="cluster"?n.infantry:n.armor+n.building)+" in zone · "+DISABLE_TICKS/10+"s disable",
+      hint:targets+"\n"+timing+" · "+effect,
       blocked:wait>0?"Reloading · "+Math.ceil(wait/10)+"s":!count?"No ground targets in sight":funds(w.cost)});
   }
   if(s.rally)rows.push({label:"Cancel rally",icon:"resume",action:front("cancelRally")});
