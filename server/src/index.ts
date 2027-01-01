@@ -56,7 +56,7 @@ const sendState = (ws: Receiver, g: GameState, player: number, includeShots = fa
     armies: g.players.map(p => p.armyDoctrine),
     nextAirSupport: g.players[player].nextAirSupport,
     faction: g.players[player].faction, factions: g.players.map((p) => p.faction),
-    rally: g.players[player].rally ? { x: g.players[player].rally!.x, y: g.players[player].rally!.y } : null,
+    rally: g.players[player].rally,
     front:intel(g,player),
     shots: includeShots ? visibleShots(g, player) : [],
     deaths: includeShots ? visibleDeaths(g, player) : [],
@@ -510,8 +510,11 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
   if (msg.type === "setRally") {
     const x = Math.round(msg.x), y = Math.round(msg.y);
     if (!(x >= 0 && x < GRID_W && y >= 0 && y < GRID_H)) return;
-    g.players[player].rally = { x, y, until: g.tick + 30 * TICK_HZ }; // manual rally lasts 30s
-    send(ws, { type: "notice", level: "info", text: "Rally point set — forces will concentrate there." });
+    const supply=msg.supply===true;
+    g.players[player].rally = { x, y, until: g.tick + 30 * TICK_HZ, ...(supply?{supply}:{}) };
+    send(ws, { type:"notice", level:"info", text:supply
+      ? "Combat rally · Engineers will secure neutral outposts for 30s."
+      : "Rally point set — forces will concentrate there." });
     return;
   }
 

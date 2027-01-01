@@ -77,7 +77,7 @@ export function targetAt(s:StateMsg,world:Point,zoom:number,tactical:boolean,ren
   return point?{kind:"ground",point}:null;
 }
 
-export type Icon="flag"|"tower"|"shield"|"attack"|"plane"|"blast"|"map"|"inspect"|"resume"|"center"|"cluster"|"siege";
+export type Icon="flag"|"supply"|"tower"|"shield"|"attack"|"plane"|"blast"|"map"|"inspect"|"resume"|"center"|"cluster"|"siege";
 export type Choice={label:string; icon:Icon; action:FieldAction; detail?:string; blocked?:string; hint?:string};
 
 export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPending:boolean){
@@ -87,9 +87,13 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
   const map=(index:number)=>rows.push({label:"View in Operations",icon:"map",action:{type:"operations",index}});
   const side=(owner:number)=>owner<0?"Neutral":owner===p?"Friendly":"Enemy";
   const funds=(cost:number)=>s.resources<cost?"Need "+(cost-s.resources)+" more credits":undefined;
-  const rally=(label:string)=>{
+  const rally=()=>{
     const x=Math.round(point.x),y=Math.round(point.y);
-    if(inMap(s,{x,y}))rows.push({label,icon:"flag",detail:"30s",action:{type:"setRally",x,y}});
+    if(!inMap(s,{x,y}))return;
+    rows.push({label:"Combat rally",icon:"supply",detail:"30s",hint:"Engineers take neutral sites",
+      action:{type:"setRally",x,y,supply:true}});
+    rows.push({label:"Rally everyone",icon:"flag",detail:"30s",hint:"Bring engineers to the flag",
+      action:{type:"setRally",x,y}});
   };
   switch(t.kind){
     case "unit": {
@@ -103,7 +107,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       if(remaining)status="Disabled "+Math.ceil(remaining/10)+"s · "+status;
       const selected=pinned===u.id;
       rows.push({label:selected?"Unpin unit":"Inspect unit",icon:"inspect",action:{type:"inspect",id:selected?null:u.id}});
-      rally(u.owner===p?"Rally reinforcements":"Rally at enemy position");
+      rally();
       break;
     }
     case "post": {
@@ -123,7 +127,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const down=s.front.bridges[t.index];
       title=flank(t.index)+" Bridge";
       status=down?"Reopens in "+Math.ceil(down/10)+"s":"Crossing open";
-      if(!down)rally("Rally at bridge");
+      if(!down)rally();
       rows.push({label:"Demolish bridge",icon:"blast",detail:DEMO_COST+" cr",action:front("demolish",t.index),
         blocked:down?"Bridge down":!controlsBridge(s.outposts,s.units,p,t.index,s.tick)?"Move active troops closer":funds(DEMO_COST)});
       map(8+t.index);
@@ -136,7 +140,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       title=own?"Your headquarters":"Enemy headquarters";tone=side(t.owner);
       status=Math.ceil(base.hp)+" / "+base.maxHp+" HP";
       rows.push({label:own?"Defend HQ":"Attack HQ",icon:own?"shield":"attack",action:front(own?"defendHQ":"attackHQ",t.owner)});
-      rally("Rally at HQ");
+      rally();
       break;
     }
     case "ground": {
@@ -144,7 +148,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const unit=FACTION_TURRET[s.faction],st=UNIT_STATS[unit],cost=unitCost(unit,s.armyDoctrine);
       const buildable=isPassable(point.x,point.y,s.seed,s.gridW,s.gridH);
       status="Sector "+point.x+" / "+point.y;
-      rally("Rally here");
+      rally();
       rows.push({label:"Build "+st.label,icon:"tower",detail:cost+" cr",action:{type:"build",unit,...point},
         blocked:!base||dist(base,point)>DEFAULT_BUILD_RADIUS?"Outside HQ range":!buildable?"Unsuitable terrain":s.front.strength>=CAP?"Unit limit reached":funds(cost)});
       break;

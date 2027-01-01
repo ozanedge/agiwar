@@ -181,6 +181,23 @@ test("a connected artillery post fires only at observed hostiles",async()=>{
   assert.ok(enemy.hp<hp);
 });
 
+test("letting a scout prompt expire preserves a rally but choosing scout overrides it",async()=>{
+  const {g}=await setup();
+  for(const explicit of [false,true]){
+    const runner=api.createDecisionRunner(0);
+    let question;
+    g.tick=100;
+    runner.maybe(g,msg=>{question=msg},()=>{},()=>{});
+    assert.ok(question.options.some(o=>o.key==="scout"));
+    const flag={x:260,y:20,supply:true,until:430};
+    g.players[0].rally=flag;
+    g.tick+=question.expiresInSec*10;
+    if(explicit)runner.answer(g,question.id,"scout",()=>{},()=>{});
+    else runner.maybe(g,()=>{},()=>{},()=>{});
+    assert.equal(g.players[0].rally,explicit?null:flag);
+  }
+});
+
 test("an unanswered threat alert cannot lock a whole army on defense",async()=>{
   const {g}=await setup();
   const decision=api.createDecisionRunner(0);

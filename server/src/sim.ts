@@ -75,7 +75,7 @@ export interface PlayerState {
   advisor: FieldGeneral; // investment advisor (label + editable economic doctrine)
   armyDoctrine: string; // army ID, retained in snapshots
   nextAirSupport?: number;
-  rally: { x: number; y: number; until: number } | null; // commitment point: forward units concentrate here until `until` tick
+  rally: { x: number; y: number; until: number; supply?: boolean } | null;
   fieldOrder: { kind: "defend" | "push"; target: DoctrineId | "all"; label: string; ovr: BehaviorSpec } | null; // the field general's ACTIVE tactic — overrides doctrine until the player cancels it
   queuedInvest: OutpostBonusKind | null;
   research?: Research;

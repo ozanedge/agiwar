@@ -36,6 +36,9 @@ export function createDecisionRunner(player: number): DecisionRunner {
     // The campaign already defends a threatened HQ and releases the troops
     // when it is safe. Only an explicit choice should pin them there forever.
     if(auto&&pending.tag==="threat")log("▸ HQ defense left to the commander (auto)");
+    // A timed-out suggestion must not silently cancel a newer player rally.
+    // A deliberate "scout" response still releases the army immediately.
+    else if(auto&&opt?.key==="scout"&&g.players[player].rally)log("▸ Rally maintained (auto)");
     else {
       opt?.run();
       log(`▸ ${opt?.label ?? "Hold"}${auto ? " (auto)" : ""}`);
