@@ -254,3 +254,13 @@ body:not(.cinema,.in-replay) #app[data-layout=panels]:not(:has(#endscreen.show))
 #app #invest .up.researching .upq {font:700 14px/1.2 ui-monospace,monospace;color:#7dfae2}
 #app #invest .up:disabled:not(.researching) {cursor:default;opacity:.65}
 #app #invest .up:disabled:not(.researching):hover {box-shadow:none;background:rgba(0,255,209,.04);border-color:rgba(0,255,209,.16)}
+
+/* Leave the compact drawer label and hit area in place as drops arrive. */
+#forge-stock{float:right;font:600 11px/1.35 ui-monospace,monospace;text-transform:none;letter-spacing:0;color:#ccede8}
+#inv-grid .art:disabled{cursor:default}
+#app[data-layout=compact] #dock [data-opens=right]{position:relative}
+#app[data-layout=compact] #dock [data-opens=right][aria-expanded=false][data-ready]::after{
+  content:attr(data-ready);position:absolute;top:-4px;right:-4px;min-width:17px;padding:0 3px;
+  font:700 11px/17px ui-monospace,monospace;border-radius:10px;color:#071b20;background:#6adbc9;
+  box-shadow:0 0 0 2px #071b20;pointer-events:none
+}
