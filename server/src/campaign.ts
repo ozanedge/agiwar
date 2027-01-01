@@ -80,7 +80,11 @@ export function fireSupport(g:GameState,p:number,seen:UnitState[],{x,y,weapon}:A
   if(weapon!=="cluster"&&weapon!=="siege")return "Unknown weapon.";
   if((cmd.nextSalvo??0)>g.tick)return "Fire support is reloading.";
   const w=WEAPONS[weapon];
-  if(player.resources<w.cost)return "Insufficient credits for fire support.";
+  if(player.resources<w.cost){
+    // Training may spend credits between the player's click and this tick.
+    const missing=Math.ceil(w.cost-player.resources);
+    return w.name+" not launched. "+missing+(missing===1?" credit":" credits")+" short. No reload started.";
+  }
   const at={x,y};
   const n=contacts(p,seen,g.outposts,at,w.radius);
   if(!n.infantry&&!n.armor&&!n.building)return "Spot an enemy ground target inside the blast zone.";

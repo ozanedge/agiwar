@@ -1,3 +1,4 @@
+import {incomingStrike} from "./incomingStrike";
 import {homeContacts} from "./homeContacts";
 import {bridgeImpact,isolationPenalty,pushSupply,rallySupply,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
@@ -28,7 +29,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button>');
   const dialog=document.createElement("dialog");
   dialog.id="operations";
-  dialog.innerHTML=`<div class="ops-title"><div><h2>Operations map</h2><div id="op-score"></div></div><button id="close-map">Close</button></div>
+  dialog.innerHTML=`<div class="ops-title"><div><h2><span id="op-map-label">Operations map</span><button id="op-incoming" hidden></button></h2><div id="op-score"></div></div><button id="close-map">Close</button></div>
   <div class="ops-body"><div class="ops-cartography">
     <canvas width="780" height="1200" id="atlas" aria-label="Select an installation or bridge on the map"></canvas>
     <div id="places"></div></div>
@@ -51,7 +52,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p id="op-units"></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
-    <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
+    <p>Right-click or hold near spotted ground targets for fire support. Cluster barrage fires three waves against infantry. Siege missile crushes tanks, towers and outposts. Aim ahead of moving units. Click an incoming warning or press J to see the blast zone. The count includes your ground units, turrets and outposts currently inside it. Damage falls off at the edge. Both share a ${RELOAD_TICKS/10}s reload and spare friendlies, aircraft and HQs.</p>
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage. The push preview shows supply at the enemy HQ and the fewest sites needed to reach it. Conditions can change along the way. View selects a site without issuing an order.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
@@ -231,7 +232,21 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     const i=state.front.command.order?.focus??-1;
     choose(selected>=0?selected:i>=0?i:state.you?0:6);
   }
-  for(const id of ["ops-open","control-score","scope","dispatch"])$(id).onclick=toggle;
+  for(const id of ["ops-open","control-score","scope"])$(id).onclick=toggle;
+  const dispatch=$("dispatch"),mapAlert=$("op-incoming");
+  function viewStrike(){
+    if(!state||over||playing||$("doctrine")||$("standby"))return false;
+    const alert=incomingStrike(state);
+    if(!alert)return false;
+    if(dialog.open)dialog.close();
+    director(false);
+    // Fit the projected blast diameter and leave room for terrain and the countdown.
+    const fit=Math.min(stage.clientWidth/(15*alert.radius),stage.clientHeight/(9*alert.radius));
+    focus(alert.salvo,Math.max(.4,Math.min(1.36,fit)));
+    return true;
+  }
+  dispatch.onclick=()=>{if(!viewStrike())toggle();};
+  mapAlert.onclick=()=>{viewStrike();};
   $("close-map").onclick=()=>dialog.close();
   $("director").onclick=()=>director(!watch&&!riding);
   $("home-camera").onclick=()=>{if(state){director(false);focus(hq(state.you),1.36);}};
@@ -240,6 +255,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   window.addEventListener("keydown",e=>{
     if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
     const key=e.key.toLowerCase();
+    if(key==="j"&&!e.shiftKey&&!e.defaultPrevented){
+      if(!dialog.open&&document.querySelector?.("dialog[open]"))return;
+      if(viewStrike())e.preventDefault();
+      return;
+    }
     if(key==="m")toggle();
     if(dialog.open)return;
     if(key==="c")director(!watch);
@@ -296,20 +316,26 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     homeButton.setAttribute("aria-label",homeLabel);
     homeButton.setAttribute("data-contacts",contacts?String(contacts.count):"");
     const op=preview??cmd.order;
-    $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
-    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
-    const incoming=f.salvos?.find(a=>a.owner!==p&&lastImpact(a)>s.tick);
-    $("dispatch").classList.toggle("incoming",!!incoming);
-    const showContacts=!!contacts&&!incoming&&!preview;
-    $("dispatch").classList.toggle("home-contact",showContacts);
-    if(showContacts)$("dispatch").querySelector("b")!.textContent=contacts.label.toUpperCase();
+    const incoming=incomingStrike(s),showContacts=!!contacts&&!incoming&&!preview;
+    dispatch.classList.toggle("incoming",!!incoming);
+    dispatch.classList.toggle("home-contact",showContacts);
+    const heading=dispatch.querySelector("b")!,detail=dispatch.querySelector("span")!;
+    mapAlert.hidden=!incoming;
+    $("op-map-label").hidden=!!incoming;
     if(incoming){
-      const w=WEAPONS[incoming.weapon],next=w.impacts.find(d=>incoming.start+d>s.tick)!;
-      $("dispatch").querySelector("b")!.textContent="INCOMING · "+w.name.toUpperCase();
-      $("dispatch").querySelector("span")!.textContent="Impact in "+((incoming.start+next-s.tick)/10).toFixed(1)+"s · Check the red zone";
+      heading.textContent="INCOMING · "+incoming.label.toUpperCase();
+      detail.textContent="Impact in "+incoming.seconds+"s · "+incoming.count+" in zone";
+      mapAlert.textContent="View "+incoming.label.toLowerCase()+" · "+incoming.seconds+"s · "+incoming.count+" in zone";
+      mapAlert.title=dispatch.title=incoming.title;
+      mapAlert.setAttribute("aria-label",incoming.title);
+      dispatch.setAttribute("aria-label",incoming.title);
+    }else{
+      heading.textContent=showContacts?contacts.label.toUpperCase():(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
+      detail.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
+      dispatch.title=cmd.reports[0]?.text??"Open Operations";
+      dispatch.setAttribute("aria-label","Open Operations · "+heading.textContent+" · "+detail.textContent);
     }
-    $("dispatch").title=cmd.reports[0]?.text??"Open Operations";
     drawMap(s,mini,false);
     if(!dialog.open)return;
     drawMap(s,atlas,true);

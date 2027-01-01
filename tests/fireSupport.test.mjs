@@ -260,3 +260,23 @@ test("a forged missile intercept downs one aircraft and leaves the formation bel
   assert.equal(wing.hp,wing.maxHp);
   assert.equal(tank.hp,tank.maxHp);
 });
+
+test("a shortfall during order delivery reports the missing credits and leaves the launcher ready",()=>{
+  for(const [weapon,short,label] of [["siege",6,"Siege missile"],["cluster",.25,"Cluster barrage"]]){
+    const g=fixture(),cmd=g.front.commands[0],w=WEAPONS[weapon];
+    add(g,"tank");
+    const order={...at,weapon};
+    const available=w.cost-short;
+    g.players[0].resources=available;
+    const before=structuredClone(g.front);
+    const missing=Math.ceil(short);
+    const result=fireSupport(g,0,g.units,order);
+    assert.equal(result,label+" not launched. "+missing+(missing===1?" credit":" credits")+" short. No reload started.");
+    assert.deepEqual(g.front,before);
+    assert.equal(g.players[0].resources,available);
+    g.players[0].resources=w.cost;
+    assert.equal(fireSupport(g,0,g.units,order),"");
+    assert.equal(g.players[0].resources,0);
+    assert.equal(cmd.nextSalvo,g.tick+api.RELOAD_TICKS);
+  }
+});
