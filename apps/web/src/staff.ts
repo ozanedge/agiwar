@@ -1,3 +1,4 @@
+import {pushIntent,splitHint} from "./noRetreat";
 import {dist,leaders,plan} from "../../../shared/front";
 import type {StateMsg} from "../../../shared/types";
 
@@ -49,6 +50,11 @@ export function setupDraft(get:()=>StateMsg|null,notice:(text:string,kind:string
   button.onclick=async()=>{
     const s=get();if(!s||button.disabled)return;
     const before=input.value;
+    const intent=pushIntent(before);
+    if(intent){
+      notice(intent==="split"?splitHint:"Use Choose camp to review the no-retreat order.","info");
+      return;
+    }
     button.disabled=true;button.textContent="Planning…";
     try{
       const result=await draft(s,before,(globalThis as typeof globalThis&{LanguageModel?:LocalModel}).LanguageModel);

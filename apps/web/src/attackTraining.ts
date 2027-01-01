@@ -1,4 +1,5 @@
 import {armyFor,unitCost} from "../../../shared/doctrine";
+import {pushIntent,splitHint} from "./noRetreat";
 import {commandFor} from "../../../shared/front";
 import {stubMix} from "../../../shared/spec";
 import type {Camp,ClientMsg,StateMsg} from "../../../shared/types";
@@ -10,6 +11,9 @@ type Snapshot={state:Pick<StateMsg,"faction"|"armyDoctrine">,attack:Camp["produc
 type Change=Extract<ClientMsg,{type:"setMix"}>;
 
 export function orderLabel(text:string,faction:Faction){
+  const intent=pushIntent(text);
+  if(intent==="split")return {label:"Split order",title:splitHint};
+  if(intent)return {label:"Choose camp",title:"Review the risks and choose who fights without retreating"};
   if("maneuver" in commandFor(text))return {label:"Move forces",title:"Keep current training and budget"};
   // The local staff interprets the final line in its order history.
   const latest=text.trim().split("\n").map(s=>s.replace(/^[•\-\s]+/,"").trim()).filter(Boolean).at(-1);
