@@ -161,3 +161,25 @@ body #doctrine{position:fixed;z-index:76;background:radial-gradient(ellipse at c
   #app #dock #dispatch.incoming::before{display:none}
   #app #dock #dispatch.incoming b::after{content:" · J"}
 }
+
+/* Keep the launcher readout on the minimap rail, including during reload. */
+#stage #support-camera{
+  display:block;contain:inline-size;width:100%;margin-top:5px;padding:5px 1px;
+  color:#bdd7da;background:#091a20f5;border:1px solid #478b86;border-radius:7px;
+  font:600 .875rem/1.2 system-ui,sans-serif;letter-spacing:0;white-space:normal
+}
+#support-camera kbd{font:inherit;color:#80d4ce}
+#support-ready{display:block;font:700 .875rem/1.3 ui-monospace,monospace;color:#ffe1a1}
+#support-view{color:#7ff4da}
+#stage #support-camera[aria-disabled=true]{cursor:default;border-color:#335057}
+#stage #support-camera[aria-disabled=true] #support-view{color:#a5b9bf}
+#stage #support-camera[aria-disabled=false]:is(:hover,:focus-visible){border-color:#8ff5e1;background:#113037}
+#stage #support-camera[hidden],.in-replay #stage #support-camera{display:none}
+@media(max-width:720px){
+  #support-camera kbd{display:none}
+}
+@media(max-height:430px){
+  #stage #support-camera{padding-block:2px}
+  #stage #support-camera #support-view{display:none}
+  #app #stage #overview{width:64px}
+}

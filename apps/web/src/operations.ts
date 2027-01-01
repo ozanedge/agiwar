@@ -1,4 +1,5 @@
 import {forceSummary} from "./deployment";
+import {supportView} from "./supportView";
 import {incomingStrike} from "./incomingStrike";
 import {enemyHQ,homeContacts} from "./homeContacts";
 import {bridgeImpact,isolationPenalty,pushSupply,rallySupply,siteImpact} from "./supply";
@@ -27,7 +28,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   bar.id="warbar";
   bar.innerHTML='<button id="ops-open" title="Open the operations map (M)">Operations</button><button id="control-score" title="HQ health and connected supply sites"></button><span id="conditions"></span><button id="director" title="Follow the biggest battles (C)">Director</button><button id="home-camera" title="Focus your HQ (H)">HQ</button>';
   $("title").after(bar);
-  stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><div id="scope-wrap"><button id="enemy-camera" aria-keyshortcuts="E" hidden><span>Enemy HQ <kbd>E</kbd></span><strong id="enemy-percent"></strong><i id="enemy-health"></i></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button></div>');
+  stage.insertAdjacentHTML("beforeend",'<button id="dispatch"><b></b><span></span></button><div id="scope-wrap"><button id="enemy-camera" aria-keyshortcuts="E" hidden><span>Enemy HQ <kbd>E</kbd></span><strong id="enemy-percent"></strong><i id="enemy-health"></i></button><button id="scope" title="Open the operations map"><canvas id="overview" width="220" height="290"></canvas></button><button id="support-camera" aria-keyshortcuts="G" hidden><span>Support <kbd>G</kbd></span><strong id="support-ready"></strong><span id="support-view"></span></button></div>');
   const dialog=document.createElement("dialog");
   dialog.id="operations";
   dialog.innerHTML=`<div class="ops-title"><div><h2><span id="op-map-label">Operations map</span><button id="op-incoming" hidden></button></h2><div id="op-score"></div></div><button id="close-map">Close</button></div>
@@ -51,6 +52,11 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
     </div>
     <button id="op-enemy" aria-keyshortcuts="E" hidden></button>
+    <div class="ops-rally"><strong>Fire support</strong>
+      <p id="op-support-status"></p>
+      <button id="op-group" aria-keyshortcuts="G"></button>
+      <p>Press G to view spotted targets. Right-click or hold to aim. Barrage costs ${WEAPONS.cluster.cost} credits and siege costs ${WEAPONS.siege.cost}. Both share a ${RELOAD_TICKS/10}s reload.</p>
+    </div>
     <p id="op-units" title="Mobile includes aircraft, engineers and disabled units. Defenses also use deployment slots."></p><div id="reports"></div></div>
     <details><summary>Battle rules</summary><p>Destroy their HQ to win. You can lose every supply site and still fight back while your HQ stands. If both bases fall together, the match is a draw.</p>
     <p>Inspect any unit to see its strengths. Anti-infantry fire deals 2× damage to troops. Anti-armor fire deals 1.6× to vehicles and buildings. Only air defenses can shoot aircraft. Specialists cover two classes. Screen fragile heavy weapons with tougher escorts.</p>
@@ -255,6 +261,19 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     focus(hq(1-state.you),1.36);
     return true;
   }
+  const support=$("support-camera"),groupButton=$("op-group") as HTMLButtonElement;
+  function viewGroup(){
+    if(!state||over||playing||$("doctrine")||$("standby"))return false;
+    const {group}=supportView(state);
+    if(!group)return false;
+    if(dialog.open)dialog.close();
+    director(false);
+    const radius=WEAPONS.cluster.radius;
+    const fit=Math.min(stage.clientWidth/(15*radius),stage.clientHeight/(9*radius));
+    focus(group,Math.max(.4,Math.min(1.36,fit)));
+    return true;
+  }
+  support.onclick=groupButton.onclick=()=>{viewGroup();};
   enemyButton.onclick=intel.onclick=()=>{viewEnemy();};
   dispatch.onclick=()=>{if(!viewStrike())toggle();};
   mapAlert.onclick=()=>{viewStrike();};
@@ -266,9 +285,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   window.addEventListener("keydown",e=>{
     if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
     const key=e.key.toLowerCase();
-    if((key==="j"||key==="e")&&!e.shiftKey&&!e.defaultPrevented){
+    if((key==="j"||key==="e"||key==="g")&&!e.shiftKey&&!e.defaultPrevented){
       if(!dialog.open&&document.querySelector?.("dialog[open]"))return;
-      if(key==="j"?viewStrike():viewEnemy())e.preventDefault();
+      if(key==="j"?viewStrike():key==="g"?viewGroup():viewEnemy())e.preventDefault();
       return;
     }
     if(key==="m")toggle();
@@ -335,6 +354,18 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     enemyButton.title=intel.title=enemy?"Focus (E) · "+report:"";
     enemyButton.setAttribute("aria-label",enemyButton.title);
     intel.textContent=enemy?"View "+report:"";
+    const launcher=supportView(s),group=launcher.group;
+    const caption=group?"View "+group.count+(group.count===1?" target":" targets")+" in barrage radius":"No visible ground targets";
+    const help="Fire support · "+launcher.detail+" · "+caption+" · Right-click or hold to aim";
+    $("op-support-status").textContent=launcher.detail;
+    groupButton.textContent=caption;
+    groupButton.disabled=!group;
+    support.hidden=playing||over;
+    support.title=help;
+    support.setAttribute("aria-label",help);
+    support.setAttribute("aria-disabled",String(!group));
+    $("support-ready").textContent=launcher.status;
+    $("support-view").textContent=group?"View "+group.count:"No targets";
     const op=preview??cmd.order;
     const flag=activeRally(s),rally=flag&&rallyLabel(s,flag);
     const incoming=incomingStrike(s),showContacts=!!contacts&&!incoming&&!preview;
