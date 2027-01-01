@@ -9,7 +9,7 @@ import {incomingRaid,raidDefense,raidRisk} from "./raidRisk";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
 import {previewOrder} from "./noRetreat";
-import {BOMB_COST,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,RAID_RADIUS,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -181,7 +181,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(raid){
       c.save();
       c.strokeStyle=red;c.lineWidth=large?3:5;
-      c.strokeRect(raid.site.x-24,raid.site.y-24,48,48);
+      c.strokeRect(raid.site.x-RAID_RADIUS,raid.site.y-RAID_RADIUS,2*RAID_RADIUS,2*RAID_RADIUS);
       c.restore();
     }
     const {x,y,zoom}=camera();
@@ -198,8 +198,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       btn.style.color=a?color(a.owner,s.you):s.front.bridges[i-8]?red:"#e6f8ff";
       btn.textContent=a?(a.ruinedUntil>s.tick?"Ruins":a.facility+(a.owner>=0&&!a.linked?" ×":"")):(i===8?"W Bridge":"E Bridge");
       const defense=a&&raidDefense(s,a);
-      const detail=defense?.active?"Air raid inbound · "+defense.label:defense?.label;
-      btn.setAttribute("data-air",defense?.active?"inbound":defense&&!defense.covered?"open":"");
+      const inbound=a&&raid?.site===a;
+      const detail=inbound?"Air raid inbound · "+raid.exposure+(defense?" · "+defense.label:""):defense?.label;
+      btn.setAttribute("data-air",inbound?"inbound":defense&&!defense.covered?"open":"");
       btn.title=detail??"";
       btn.setAttribute("aria-label",detail?a.bonus.label+" · "+detail:btn.textContent);
       btn.setAttribute("aria-pressed",String(i===selected));
@@ -265,7 +266,9 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(dialog.open)dialog.close();
     director(false);
     if(!alert){
-      focus(raid!.site,1.36);
+      // The four corners of the square project to the tips of a diamond.
+      const fit=Math.min(stage.clientWidth/(19*RAID_RADIUS),stage.clientHeight/(11*RAID_RADIUS));
+      focus(raid!.site,Math.max(.4,Math.min(1.36,fit)));
       return true;
     }
     // Fit the projected blast diameter and leave room for terrain and the countdown.
@@ -417,8 +420,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(incoming){
       if("site" in incoming){
         heading.textContent="AIR RAID · "+incoming.site.bonus.label.toUpperCase();
-        detail.textContent="Bomber arrives in "+incoming.seconds+"s";
-        mapAlert.textContent="View raid · "+incoming.site.bonus.label+" · "+incoming.seconds+"s";
+        detail.textContent="Impact in "+incoming.seconds+"s · "+incoming.exposure;
+        mapAlert.textContent="View raid · "+incoming.site.bonus.label+" · "+incoming.seconds+"s · "+incoming.exposure;
       }else{
         heading.textContent="INCOMING · "+incoming.label.toUpperCase();
         detail.textContent="Impact in "+incoming.seconds+"s · "+incoming.count+" in zone";

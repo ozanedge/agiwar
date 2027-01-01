@@ -1,4 +1,4 @@
-import {coveringRadar,coveringUnit,flyingAt,hq,RAID_TICKS,type Flight,type Point} from "../../../shared/front";
+import {coveringRadar,coveringUnit,dist,flyingAt,hq,RAID_RADIUS,RAID_TICKS,type Flight,type Point} from "../../../shared/front";
 import {UNIT_STATS} from "../../../shared/units";
 import type {Outpost,StateMsg,UnitState} from "../../../shared/types";
 
@@ -37,16 +37,25 @@ export function raidRisk(s:Snapshot,target:Point) {
 export function incomingRaid(s:DefenseView) {
   const flight=s.front.flights?.find(f=>f.owner!==s.you&&!f.stopped&&!f.shell&&f.start<=s.tick&&s.tick<f.end);
   if(!flight)return;
-  const site=s.outposts.find(a=>a.owner===s.you&&a.hp>0&&a.x===flight.x&&a.y===flight.y);
+  const site=s.outposts.find(a=>a.x===flight.x&&a.y===flight.y);
   if(!site)return;
+  // Bombs can hit troops during capture and after a change of ownership.
+  // Count current positions, including stationary defenses, even if a
+  // launcher might still intercept the flight.
+  let units=0;
+  for(const u of s.units){
+    if(u.owner===s.you&&u.hp>0&&!UNIT_STATS[u.unit].flying&&dist(u,flight)<RAID_RADIUS)units++;
+  }
+  if(!units&&(site.owner!==s.you||site.hp<=0))return;
   const seconds=((flight.end-s.tick)/10).toFixed(1);
-  const title="View air raid on "+site.bonus.label+" (J) · Bomber arrives in "+seconds+"s";
-  return {site,flight,seconds,title};
+  const exposure=units+(units===1?" unit":" units")+" in zone";
+  const title="View air raid on "+site.bonus.label+" (J) · Bomber arrives in "+seconds+"s · "+exposure;
+  return {site,flight,seconds,title,units,exposure};
 }
 
 export function raidDefense(s:DefenseView,site:Outpost) {
   if(site.owner!==s.you||site.hp<=0||site.ruinedUntil>s.tick)return;
-  const raid=incomingRaid(s);
+  const raid=s.front.flights?.some(f=>f.x===site.x&&f.y===site.y)?incomingRaid(s):undefined;
   // Once inbound, batteries behind the bomber cannot stop this pass.
   const active=raid?.site===site?raid:undefined;
   const {radar,contact}=coverage(s,active?.flight??route(1-s.you,s.tick,site));

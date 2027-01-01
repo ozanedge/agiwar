@@ -26,11 +26,13 @@ test("operations controls issue real commands and the timeline seeks recorded st
     querySelector(key){if(!this.matches.has(key))this.matches.set(key,new Element());return this.matches.get(key);}
     querySelectorAll(){return this.children;}
     strokes=new Set();
+    boxes=[];
     getContext(){
       return this.context??=new Proxy({
         createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
         createRadialGradient:()=>({addColorStop:noop}),
         createLinearGradient:()=>({addColorStop:noop}),
+        strokeRect:(...rect)=>this.boxes.push(rect),
         stroke:()=>{this.strokes.add(this.context.strokeStyle);draws++;}
       },{get:(t,k)=>t[k]??noop});
     }
@@ -221,6 +223,21 @@ test("operations controls issue real commands and the timeline seeks recorded st
       assert.match(banner.querySelector("b").textContent,/AIR RAID/);
       assert.ok(banner["aria-label"].includes(site.bonus.label));
       assert.match(get("op-incoming").textContent,/4.0s/);
+      const contested=structuredClone(raid);
+      contested.outposts[i].owner=-1;
+      contested.units=[{...rocket,unit:"gunner",x:site.x+53,y:site.y+53}];
+      ctrl.receive(contested);
+      assert.match(banner.querySelector("span").textContent,/1 unit in zone/);
+      assert.match(get("op-incoming")["aria-label"],/1 unit in zone/);
+      assert.equal(target["data-air"],"inbound");
+      assert.match(target["aria-label"],/Air raid inbound/);
+      for(const id of ["overview","atlas"]){
+        assert.deepEqual(get(id).boxes.at(-1),[site.x-54,site.y-54,108,108]);
+      }
+      ctrl.receive({...contested,units:[]});
+      assert.equal(target["data-air"],"");
+      assert.equal(get("op-incoming").hidden,true);
+      assert.deepEqual(camera,prior);
       ctrl.receive({...raid,front:{...raid.front,salvos:incoming.front.salvos}});
       assert.match(banner["aria-label"],/siege missile/i);
       assert.equal(target["data-air"],"inbound");
