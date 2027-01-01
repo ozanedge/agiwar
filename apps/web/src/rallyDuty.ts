@@ -14,3 +14,10 @@ export function rallyDuty(s:View){
   const description=convert?"Engineers follow the flag.":open?"Engineers seek neutral sites.":"Engineers join the rally until a site opens.";
   return {open,sites,convert,description};
 }
+
+// Re-read ownership on click. A site can fall or change hands with the map open.
+export function siteRally(s:View & Pick<StateMsg,"you">,index:number){
+  const site=s.outposts[index];
+  if(!site||site.owner!==s.you||site.hp<=0||site.ruinedUntil>s.tick)return null;
+  return {type:"setRally" as const,x:site.x,y:site.y,supply:true};
+}

@@ -310,6 +310,34 @@ test("operations controls issue real commands and the timeline seeks recorded st
       assert.deepEqual(camera,atHome);
       assert.equal(commands.length,before);
       get("ops-open").click();
+      const holding={...structuredClone(s),you,units:[],rally:null};
+      holding.front.command.order=plan(holding.outposts,[],holding.front.bridges,you,holding.front.command,0,"defend HQ");
+      ctrl.receive(holding);
+      assert.match(get("op-rally-hint").textContent,/Engineers are defending HQ/);
+      const post=holding.outposts[i],guard=get("op-site-rally"),bomb=get("op-bomb");
+      post.owner=you;
+      ctrl.receive(holding);get("places").children[i].click();
+      assert.equal(guard.hidden,false);
+      assert.equal(bomb.hidden,true);
+      assert.match(get("site-info").textContent,/Defend brings engineers/);
+      const beforeGuard=commands.length;
+      bomb.click();
+      assert.equal(commands.length,beforeGuard,"a hidden raid cannot be issued");
+      guard.click();
+      assert.deepEqual(commands.at(-1),{type:"setRally",x:post.x,y:post.y,supply:true});
+      assert.equal(get("operations").open,true);
+      ctrl.receive({...holding,rally:{x:post.x,y:post.y,supply:true,until:300}});
+      assert.equal(guard["aria-pressed"],"true");
+      assert.match(guard.textContent,/Refresh/);
+      assert.ok(get("op-phase").textContent.includes(post.bonus.label));
+      assert.doesNotMatch(get("op-rally-hint").textContent,/Engineers are defending/);
+      post.owner=1-you;
+      ctrl.receive(holding);
+      assert.equal(guard.hidden,true);
+      assert.equal(bomb.hidden,false);
+      guard.click();
+      get("places").children[9].click();guard.click();
+      assert.equal(commands.length,beforeGuard+1,"a stale control cannot rally to a captured post or a bridge");
       get("op-guard").click();get("op-push").click();
       assert.deepEqual(commands.slice(-2),[
         {type:"setRally",x:260,y:home,supply:true},

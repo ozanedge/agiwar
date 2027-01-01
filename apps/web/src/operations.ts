@@ -1,4 +1,4 @@
-import {activeRally,rallyDuty} from "./rallyDuty";
+import {activeRally,rallyDuty,siteRally} from "./rallyDuty";
 import {forceSummary} from "./deployment";
 import {supportView} from "./supportView";
 import {incomingStrike} from "./incomingStrike";
@@ -18,7 +18,8 @@ import "./operations.css";
 const $=(id:string)=>document.getElementById(id)!;
 function rallyLabel(s:StateMsg,flag:NonNullable<StateMsg["rally"]>){
   const own=dist(flag,hq(s.you))===0,enemy=dist(flag,hq(1-s.you))===0;
-  const target=own?"our HQ":enemy?"enemy HQ":flag.x+" / "+flag.y;
+  const site=s.outposts.find(a=>a.x===flag.x&&a.y===flag.y);
+  const target=own?"our HQ":enemy?"enemy HQ":site?.bonus.label??(flag.x+" / "+flag.y);
   const name=flag.supply?(own?"Guard ":enemy?"Push ":"Combat rally · "):"Rally everyone · ";
   return name+target+" · "+Math.ceil((flag.until-s.tick)/10)+"s";
 }
@@ -38,7 +39,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div id="places"></div></div>
   <section>
     <div class="ops-part"><h3 id="site-name" tabindex="-1"></h3><p id="site-info"></p>
-    <div class="ops-row"><button id="op-action"></button><button id="op-bomb" aria-describedby="op-risk"></button><button id="op-see">Focus</button></div>
+    <div class="ops-row"><button id="op-action" aria-describedby="site-info"></button><button id="op-site-rally" aria-describedby="site-info" hidden>Combat rally · 30s</button><button id="op-bomb" aria-describedby="op-risk"></button><button id="op-see">Focus</button></div>
     <p id="op-risk"></p>
     <p id="op-result" role="status"></p></div>
     <div class="ops-part"><h3>Field command</h3><div class="ops-row" id="leadership"><button>Mercer</button><button>Reyes</button><button>Vance</button></div>
@@ -47,7 +48,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <div class="ops-rally">
       <strong>Combat rally · 30s</strong>
       <p id="op-contacts"></p>
-      <div class="ops-row"><button id="op-guard">Guard our HQ</button><button id="op-push" aria-describedby="op-supply">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
+      <div class="ops-row"><button id="op-guard" aria-describedby="op-rally-hint">Guard our HQ</button><button id="op-push" aria-describedby="op-supply">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
       <div class="op-supply-box"><span id="op-supply"></span>
         <button id="op-link" hidden></button></div>
       <span id="op-rally-hint"></span>
@@ -326,8 +327,21 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("op-result").textContent="Order relayed";
   }
   $("op-action").onclick=()=>action(selected>=8?"demolish":state?.outposts[selected]?.owner===state?.you?"defend":"secure");
-  $("op-bomb").title="Launch and follow the bomber. Pan or zoom to release the camera.";
-  $("op-bomb").onclick=()=>{action("strike");update();};
+  const bomb=$("op-bomb") as HTMLButtonElement;
+  bomb.title="Launch and follow the bomber. Pan or zoom to release the camera.";
+  bomb.onclick=()=>{
+    if(!state||!dialog.open||playing||over||bomb.disabled||bomb.hidden)return;
+    action("strike");update();
+  };
+  const guardSite=$("op-site-rally") as HTMLButtonElement;
+  guardSite.onclick=()=>{
+    if(!state||!dialog.open||playing||over||guardSite.hidden)return;
+    const msg=siteRally(state,selected);
+    if(msg){
+      send(msg);
+      $("op-result").textContent="Rally order sent to "+state.outposts[selected].bonus.label;
+    }
+  };
   dialog.addEventListener("close",()=>{if(pendingRaid==="map")pendingRaid=null;});
   $("op-auto").onclick=()=>action("auto");
   function rallyHQ(home:boolean){
@@ -425,8 +439,13 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("op-contacts").textContent=contacts?contacts.label+" · "+contacts.detail:"";
     $("op-score").textContent=status+"   ·   "+s.resources+" credits";
     const node=s.outposts[selected];
-    const action=$("op-action") as HTMLButtonElement,bomb=$("op-bomb") as HTMLButtonElement;
-    bomb.hidden=!node;
+    const action=$("op-action") as HTMLButtonElement;
+    bomb.hidden=!node||node.owner===p;
+    const guard=siteRally(s,selected);
+    guardSite.hidden=!guard;
+    const posted=!!guard&&!!flag?.supply&&dist(guard,flag)===0;
+    guardSite.setAttribute("aria-pressed",String(posted));
+    guardSite.textContent=posted?"Refresh rally · 30s":"Combat rally · 30s";
     const danger=node&&node.owner!==p&&node.ruinedUntil<=s.tick?raidRisk(s,node):undefined;
     const defense=node&&raidDefense(s,node);
     const risk=$("op-risk");
@@ -439,6 +458,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       $("site-info").textContent=(ruined?"Rebuilds in "+Math.ceil((node.ruinedUntil-s.tick)/10)+"s":node.owner<0?"Capture "+Math.floor(100*node.capProgress)+"%":(node.linked?"Supplied":"Isolated")+" · "+Math.ceil(node.hp)+" HP")+" · "+benefit[node.facility]+".";
       const impact=!ruined&&siteImpact(s,selected);
       if(impact)$("site-info").textContent+=" "+impact+".";
+      if(guard)$("site-info").textContent+=" Defend brings engineers too. Combat rally lets them claim neutral sites.";
       action.textContent=node.owner===p?"Defend":"Secure";
       action.disabled=false;
       bomb.textContent=cmd.nextStrike>s.tick?"Rearm "+Math.ceil((cmd.nextStrike-s.tick)/10)+"s":"Air raid "+BOMB_COST;
@@ -474,6 +494,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     convert.hidden=!duty.convert||!!preview||playing||over;
     $("op-rally-hint").textContent=!convert.hidden
       ?(duty.open?duty.sites+" available. Keep this flag and release engineers.":"Keep this flag. Engineers can split off when a site opens.")
+      :!flag&&!preview&&op?.hold&&op.focus===-2?"Engineers are defending HQ. Guard our HQ lets them claim neutral sites for 30s."
       :flag?.supply&&[0,1].some(owner=>dist(flag,hq(owner))===0)?"Select the same HQ to refresh the timer.":"With Combat rally, engineers seek neutral sites first.";
     if(rally&&!preview){
       $("op-phase").textContent=rally;
