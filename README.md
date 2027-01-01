@@ -77,6 +77,7 @@ Ground troops and hovering aircraft automatically look for a way around a blocke
 
 - **Right-click the battlefield** or press and hold on a touchscreen for orders. Choose a 30-second rally or build a turret near HQ. Right-click a unit to inspect it, or select a facility, bridge or HQ for orders specific to that location. The menu shows costs before you commit. Escape or a click outside dismisses it.
 - **Combat rally** (double-click) sends fighters to the flag for 30 seconds while engineers secure neutral sites. They favor sites that can connect to HQ and rejoin the rally when no neutral sites remain. Choose **Rally everyone** or Shift-double-click to bring engineers as well, for instance to defend HQ.
+- **Operations → Combat rally** gives two 30-second orders. **Guard our HQ** brings combat units home during a raid. Switch to **Push enemy HQ** to counterattack. Engineers keep securing neutral sites. The gold ring shows your current rally target. Cancel ends the rally and resumes field orders.
 
 - Budget and research stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
 - Press **F** or select **Low flash** in the top bar for softer beams, fewer sparks and reduced impact glare. This follows the system reduced-motion preference until you make a choice. The browser remembers your choice where local storage is available.
