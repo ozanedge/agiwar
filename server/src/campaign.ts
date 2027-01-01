@@ -231,7 +231,27 @@ export function review(g:GameState,p:number,visible:()=>UnitState[],bot:boolean)
 }
 export function destination(g:GameState,u:UnitState):Point|null{
   const player=g.players[u.owner],cmd=g.front.commands[u.owner],op=cmd.order;
-  if(player.rally&&player.rally.until>g.tick)return player.rally;
+  const rally=player.rally;
+  if(rally&&rally.until>g.tick){
+    if(rally.supply&&u.camp==="builder"){
+      // Keep engineers on the supply network during a combat rally. Public
+      // ownership and friendly links suffice, even beyond the fog of war.
+      let best:Point|null=null,score=Infinity;
+      for(const [i,a] of g.outposts.entries()){
+        if(a.owner>=0||a.ruinedUntil>g.tick)continue;
+        const d=dist(a,u);
+        if(d<=18)return a; // Finish a capture before responding to a new link.
+        const connects=(u.owner===0?i>=6:i<2)||[i^1,i-2,i+2].some(j=>{
+          const b=g.outposts[j];
+          return b?.owner===u.owner&&b.linked&&((i<4)===(j<4)||!g.front.bridges[i%2]);
+        });
+        const cost=d+(i%2===u.id%2?0:70)+(connects?0:200);
+        if(cost<score){score=cost;best=a;}
+      }
+      if(best)return best;
+    }
+    return rally;
+  }
   if(!op)return null;
   if(!op.manual&&player.fieldOrder?.kind==="defend"&&(player.fieldOrder.target==="all"||player.fieldOrder.target===u.camp))return g.bases[u.owner];
   const stats=UNIT_STATS[u.unit];

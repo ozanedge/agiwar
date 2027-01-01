@@ -36,7 +36,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s rally. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -258,7 +258,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     $("conditions").title="Sight "+Math.round(f.weather.vision*100)+"% · Accuracy "+Math.round(f.weather.accuracy*100)+"% · Ground speed "+Math.round(f.weather.speed*100)+"%";
     const op=preview??cmd.order;
     $("dispatch").querySelector("b")!.textContent=(preview?"PLAN  /  ":"GEN. ")+cmd.leader.toUpperCase();
-    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):s.rally?"Rally in effect":op?.title??cmd.reports[0]?.text??"Open the map for orders";
+    const rally=s.rally&&(s.rally.supply?"Combat rally":"Rally")+" · "+Math.ceil((s.rally.until-s.tick)/10)+"s";
+    $("dispatch").querySelector("span")!.textContent=preview?[...op!.stages,...op!.queue].join(" · "):rally??op?.title??cmd.reports[0]?.text??"Open the map for orders";
     const incoming=f.salvos?.find(a=>a.owner!==p&&lastImpact(a)>s.tick);
     $("dispatch").classList.toggle("incoming",!!incoming);
     if(incoming){

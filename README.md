@@ -74,6 +74,7 @@ Forged Wraiths and stealth bombers, flamethrower squads, artillery crawlers and 
 Ground troops and hovering aircraft automatically look for a way around a blocked approach. They can back out of a pocket, pass an ally, then resume the original order. When a lane is completely sealed, units wait and try again. Fixed-wing aircraft keep their banking and separation behavior.
 
 - **Right-click the battlefield** or press and hold on a touchscreen for orders. Choose a 30-second rally or build a turret near HQ. Right-click a unit to inspect it, or select a facility, bridge or HQ for orders specific to that location. The menu shows costs before you commit. Escape or a click outside dismisses it.
+- **Combat rally** (double-click) sends fighters to the flag for 30 seconds while engineers secure neutral sites. They favor sites that can connect to HQ and rejoin the rally when no neutral sites remain. Choose **Rally everyone** or Shift-double-click to bring engineers as well, for instance to defend HQ.
 
 - Budget and research stay on the left, artifacts and the forge on the right, and orders and generals along the bottom. Press **O** to type orders, **B** for budget or **A** for artifacts. On narrow or short screens these controls open one panel at a time. The commander's portrait opens Operations (M).
 - Press **F** or select **Low flash** in the top bar for softer beams, fewer sparks and reduced impact glare. This follows the system reduced-motion preference until you make a choice. The browser remembers your choice where local storage is available.
@@ -90,6 +91,12 @@ Type an order to preview it, then press Enter to send it. Open **Operations** to
 - Attack HQ and fall back if 3 units die
 
 **Draft plan** suggests editable orders. When a compatible browser already has an available on-device language model, it can translate free text into a selection of legal moves. No model download or external API is required. The built-in planner works in every browser and scores connectivity, sightings, travel and defense. Mercer balances objectives, Reyes retains a reserve and Vance commits faster. Generals can divert around broken crossings or heavy resistance. Use Auto to release a manual operation.
+
+## Local self-play
+
+Run `node scripts/selfplay.mjs 782612 kestrel:supply ember:rush 480` to replay a matchup from both starts. The arguments are a seed, two army and strategy pairs, and a limit in seconds. Each JSON line records a separate game. Only HQ destruction counts as a win. A timeout means the game was still in progress.
+
+The two controllers send normal orders every two seconds in a local multiplayer session. They see their own resources, visible units and public objectives. `auto` leaves the generals alone. `rush` rallies immediately without research. `push` orders a staged breach. `barrage` adds targeted fire support to a direct attack. `react` falls back when it spots ground threats near home. `supply` uses the same tactics with Combat rally. `fortify` holds for two minutes, `economy` starts with income research and `air` adds air raids. Compare both sides on several seeds before drawing conclusions.
 
 ## Watch the battle
 

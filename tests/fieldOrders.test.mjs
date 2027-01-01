@@ -9,6 +9,7 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {elevationAt} from "./shared/terrain";
   export {bridge,depots,hq,newFront,BOMB_COST,DEMO_COST} from "./shared/front";
   export {session} from "./server/src/session";
+  export {destination,link} from "./server/src/campaign";
 `},bundle:true,loader:{".css":"empty"},format:"esm",define:{"process.env":"{}"},write:false});
 const api=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const {groundCell,targetAt,fieldOrders,menuPosition,hq,bridge}=api;
@@ -76,6 +77,55 @@ test("post ownership, raid availability and bridge control are checked against t
   assert.equal(choice(s,west,"blast").detail,api.DEMO_COST+" cr");
   s.front.bridges[0]=150;
   assert.ok(choice(s,west,"blast").blocked);
+});
+
+test("Combat rally splits engineers off to supply the push, then regroups them",async()=>{
+  const states=[],m=api.session(732,10000,0,false,e=>{if(e.type==="state")states.push(e)});
+  m.add([0,1].map(player=>({player,id:player+1,elapsed:1,
+    payload:JSON.stringify([{type:"chooseArmyDoctrine",id:"ironclad"}])})));
+  await m.advance(500,5);
+  const g=m.room.game,s=states.at(-1);
+  const options=fieldOrders(s,{kind:"ground",point:hq(1)},undefined,false).rows;
+  assert.deepEqual(options.slice(0,2).map(c=>c.label),["Combat rally","Rally everyone"]);
+  const action=choice(s,{kind:"ground",point:hq(1)},"supply").action;
+  assert.deepEqual(action,{type:"setRally",...hq(1),supply:true});
+  m.add([0,1].map(player=>({player,id:player+3,elapsed:501,
+    payload:JSON.stringify([{...action,...hq(1-player)}])})));
+  await m.advance(1000,5);
+  assert.equal(states.at(-1).rally.supply,true);
+  assert.equal(states.at(-1).rally.until,305);
+  for(const p of [0,1]){
+    const engineer=g.units.find(u=>u.owner===p&&u.camp==="builder");
+    const tank=g.units.find(u=>u.owner===p&&u.camp==="aggressive");
+    const rally=g.players[p].rally;
+    assert.equal(api.destination(g,tank),rally);
+    const site=api.destination(g,engineer);
+    assert.equal(site.owner,-1);
+    assert.ok((p===0?site.y>600:site.y<200),"first secure a link from HQ");
+    site.ruinedUntil=100;
+    assert.notEqual(api.destination(g,engineer),site);
+    site.ruinedUntil=0;
+  }
+  const u=g.units.find(u=>u.owner===0&&u.camp==="builder"),posts=g.outposts;
+  for(const a of posts)a.owner=1;
+  assert.equal(api.destination(g,u),g.players[0].rally,"no neutral site remains");
+  posts[4].owner=posts[6].owner=0;
+  posts[2].owner=posts[3].owner=-1;
+  // Compare a west link against the engineer's preferred east lane.
+  Object.assign(u,{x:260,y:405,id:3});
+  api.link(g);
+  assert.equal(api.destination(g,u),posts[2],"connect the west lane");
+  g.front.bridges[0]=100;
+  assert.equal(posts[4].linked,true);
+  assert.equal(api.destination(g,u),posts[3],"a broken bridge cannot extend a link");
+  Object.assign(u,{x:posts[2].x,y:posts[2].y});
+  assert.equal(api.destination(g,u),posts[2],"finish a capture in progress");
+  await m.local({...action,supply:false});
+  assert.equal(api.destination(g,u),g.players[0].rally,"regular rally brings everyone");
+  await m.local(action);
+  await m.local({type:"front",action:"cancelRally",index:0});
+  assert.equal(g.players[0].rally,null);
+  assert.equal(g.players[1].rally.supply,true);
 });
 
 test("rally, cancel, HQ, automatic command and both turret types execute in the game session",async()=>{

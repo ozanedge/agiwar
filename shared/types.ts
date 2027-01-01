@@ -173,7 +173,7 @@ export interface StateMsg {
   armyDoctrine: string; // chosen army ID (legacy snapshot key)
   armies?: string[]; // army IDs by player
   nextAirSupport?: number;
-  rally: { x: number; y: number } | null; // recipient's active rally/commitment point (units concentrate here)
+  rally: { x: number; y: number; until: number; supply?: boolean } | null;
   front: import("./front").Intel;
   drops: ArtifactDrop[]; // this client's un-harvested artifact drops on the map
   artifacts: number[]; // this client's harvested inventory: count per artifact type (length 5)
@@ -276,7 +276,7 @@ export type ClientMsg =
   | { type: "cancelFieldOrder" } // clear the field general's active tactic — units revert to native doctrine
   | { type: "chooseArmyDoctrine"; id: string; faction?: Faction } // one army ID. The optional roster is for older clients.
   | { type: "decide"; id: number; key: string } // answer a commander's strategic fork
-  | { type: "setRally"; x: number; y: number } // set a rally/commitment point (double-click the map)
+  | { type: "setRally"; x: number; y: number; supply?: boolean } // supply keeps engineers on capture duty
   | { type: "skipToBot" } // stop waiting for a live opponent — start a single-player (bot) match now
   | { type: "buyBooster" } // purchase a morale booster (cost scales with army size)
   | { type: "forgeUltimate"; a: number; b: number }; // combine two harvested artifact types into an ultimate

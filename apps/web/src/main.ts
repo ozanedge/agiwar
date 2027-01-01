@@ -298,12 +298,12 @@ function canOrder(){
 function primaryTap(e:{button:number;ctrlKey:boolean}){
   return e.button===0&&!e.ctrlKey&&!menu.suppressTap()&&tactical.canvas.hidden&&canOrder();
 }
-// Double-click remains a shortcut for the same terrain-aware rally order.
+// Leave engineers on capture duty unless the player explicitly calls everyone.
 app.canvas.addEventListener("dblclick", (e) => {
   if(!latestState||!canOrder()||menu.suppressTap()||e.button!==0||e.ctrlKey)return;
   const rect=app.canvas.getBoundingClientRect();
   const point=groundCell(latestState,toWorld({x:e.clientX-rect.left,y:e.clientY-rect.top}));
-  if(point)sendCmd({type:"setRally",...point});
+  if(point)sendCmd({type:"setRally",...point,supply:!e.shiftKey});
 });
 
 // ---- networking ----

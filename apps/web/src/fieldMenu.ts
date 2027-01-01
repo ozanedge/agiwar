@@ -7,6 +7,7 @@ const paths:Record<Icon,string>={
   cluster:"M3 11 6 4l3 7-3-1zM15 11l3-7 3 7-3-1zM8.5 19l3.5-9 3.5 9-3.5-1zM6 13v3m12-3v3m-6 4v2",
   siege:"M7 12 16 3l5-1-1 5-9 9zM8 11H4l-2 3 5 1 2 2 1 5 3-2v-6M3 21l3-3M14 5l5 5",
   flag:"M5 21V4m0 1q4-3 8 0t7 0v10q-4 3-7 0t-8 0",
+  supply:"M5 21V4m0 1q4-3 8 0t7 0v6q-3 3-7 0t-8 0m10 4v7m-3.5-3.5h7",
   tower:"M4 20h16M7 20l2-9h6l2 9M6 11V6h12v5zM12 6V2m0 15v3",
   shield:"M12 3l8 3v5q0 6-8 10-8-4-8-10V6zM8 11l3 3 5-5",
   attack:"M5 18 18 5M8 5h10v10M4 10l2 2m6 6 2 2",
