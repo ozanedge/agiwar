@@ -6,7 +6,7 @@ import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } f
 import {setupDraft} from "./staff";
 import {fieldMenu} from "./fieldMenu";
 import {fieldOrders,groundCell,targetAt} from "./fieldOrders";
-import type {Point} from "../../../shared/front";
+import {commandFor,type Point} from "../../../shared/front";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
 import { sheets, sheetFor, type UnitSheet } from "./unitSheets";
@@ -2665,9 +2665,9 @@ function avatarSVG(id: string): string {
 
 function buildCommanders() {
   controlsEl.innerHTML = "";
-  // ONE order box (bottom-left). Whatever you type is broadcast to your whole staff; each commander
-  // applies the part relevant to its role. The six cards to the right are now display-only — they
-  // show each commander and how the order landed in its memory + current doctrine.
+  // Map maneuvers go to the field commander. Production orders reach the full staff.
+  // The six commander cards show each commander's memory and doctrine.
+
   const orders = document.createElement("div");
   orders.className = "orders";
   orders.innerHTML =
@@ -2676,16 +2676,23 @@ function buildCommanders() {
     `<button class="send" id="order-send">Relay order</button>`;
   controlsEl.appendChild(orders);
   setupDraft(()=>latestState,showNotice);
+  const input=document.getElementById("order-input") as HTMLTextAreaElement;
+  const sendButton=document.getElementById("order-send") as HTMLButtonElement;
+  input.addEventListener("input",()=>{
+    const order=commandFor(input.value);
+    const maneuver="maneuver" in order;
+    sendButton.textContent=maneuver?"Move forces":"Relay order";
+    sendButton.title=maneuver?"Keep current training and budget":"Send this order to the entire staff";
+  });
   const relay = () => {
-    const inp = document.getElementById("order-input") as HTMLTextAreaElement;
-    const text = inp.value.trim();
+    const text=input.value.trim();
     if (!text) return;
-    inp.value = "";
-    inp.dispatchEvent(new Event("input",{bubbles:true}));
-    sendCmd({ type: "command", text });
+    input.value="";
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    sendCmd(commandFor(text));
   };
-  (document.getElementById("order-send") as HTMLButtonElement).onclick = relay;
-  (document.getElementById("order-input") as HTMLTextAreaElement).addEventListener("keydown", (e) => {
+  sendButton.onclick=relay;
+  input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); relay(); } // Enter sends, Shift+Enter = newline
   });
 

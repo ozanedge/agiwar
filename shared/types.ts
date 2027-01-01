@@ -260,7 +260,7 @@ export type ClientMsg =
   | ({type:"fireSupport"} & import("./fireSupport").Aim)
   | {type:"front"; action:"strike"|"demolish"|"secure"|"defend"|"auto"|"defendHQ"|"attackHQ"|"cancelRally"; index:number}
   | {type:"commander"; name:import("./front").Leader}
-  | { type: "command"; text: string } // ONE order broadcast to the whole staff; each commander applies the part relevant to its role
+  | { type: "command"; text: string; maneuver?: true } // unmarked broadcasts retain their original replay behavior
   | { type: "editPrompt"; camp: DoctrineId; prompt: string }
   | { type: "editFieldGeneral"; prompt: string } // reauthor the field general's command style
   | { type: "editAdvisor"; prompt: string } // reauthor the investment advisor's economic doctrine

@@ -12,6 +12,51 @@ const setup=async(seed=732)=>{
   await match.local({type:"chooseArmyDoctrine",id:"balanced",faction:"anthropic"});
   return {match,g:match.room.game,events};
 };
+test("movement orders leave production intact and explicit training requests still reach staff",async()=>{
+  const {match,g}=await setup();
+  const player=g.players[0];
+  const issue=text=>match.local(api.commandFor(text));
+  const production=()=>structuredClone(player.camps.map(c=>c.production));
+  const advance=async ticks=>{await match.advance((g.tick+ticks)*100,ticks);};
+  await advance(20);
+  const plan=production(),memory=player.advisor.prompt;
+  await match.local({type:"setRally",x:64,y:64});
+  const text="Distract east, then flank west with tanks and attack HQ";
+  await issue(text);
+  await advance(20);
+  assert.equal(player.rally,null);
+  const op=g.front.commands[0].order;
+  assert.ok(op.manual&&op.armor&&op.decoy);
+  assert.equal(op.focus,-3);
+  assert.equal(player.advisor.prompt,memory);
+  assert.deepEqual(production(),plan);
+  await issue("Train more rocket troopers");
+  await advance(15);
+  assert.ok(player.camps.every(c=>c.production.mix.rocket>0));
+  const retooled=production();
+  await issue("Cut enemy supply lines");
+  await advance(20);
+  assert.deepEqual(production(),retooled);
+  assert.match(player.advisor.prompt,/Train more rocket troopers/);
+  await issue("Train tanks and attack HQ");
+  await advance(15);
+  assert.equal(g.front.commands[0].order.focus,-3);
+  assert.ok(player.camps.every(c=>c.production.mix.tank>0));
+});
+
+test("map orders name existing units while legacy commands replay as broadcasts",async()=>{
+  for(const text of ["Defend HQ","Take west factory then secure east radar","Attack HQ and fall back if 3 units die","Flank west with tanks","Push with tanks","Attack HQ, withdraw after 20% losses"]){
+    assert.equal(api.commandFor(text).maneuver,true,text);
+  }
+  for(const text of ["Train more tanks","Spend 40% on scouts and flank east","Attack HQ and build up defense","Budget more for the west flank","All defense tanks"]){
+    assert.deepEqual(api.commandFor(text),{type:"command",text});
+  }
+  const {match,g}=await setup();
+  const broadcast={type:"command",text:"Feint east, then flank west with tanks and attack HQ"};
+  await match.local(broadcast);
+  assert.ok(g.players[0].camps.every(c=>c.production.mix.tank>0));
+});
+
 test("multi-clause orders split diversions, queue objectives and withdraw on loss thresholds",()=>{
   const cmd=newFront(1).commands[0],posts=depots();
   const op=plan(posts,[],[0,0,0],0,cmd,20,"Send a small force to distract their eastern defenses. Meanwhile, move our tanks around the mountains and attack their headquarters from behind.");

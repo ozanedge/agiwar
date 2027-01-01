@@ -559,7 +559,12 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     if(tacticalWords.test(text)){
       p.rally=null;
       clearFieldOrder(g,player);
-      issue(g,player,visible(),text);
+      const op=issue(g,player,visible(),text);
+      if(msg.maneuver===true){
+        sendOwnCamps(ws,g,player);
+        send(ws,{type:"notice",level:"info",text:op.title+" · Production unchanged"});
+        return;
+      }
     }
     p.advisor.prompt = appendMemory(p.advisor.prompt, text); room.advisors[player]?.resetGate(); // economy + production mix re-decide next tick
     p.fieldGeneral.prompt = appendMemory(p.fieldGeneral.prompt, text); room.runners[player]?.resetGate(); // field tactics re-decide next tick

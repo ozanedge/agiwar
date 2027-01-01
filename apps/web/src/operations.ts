@@ -2,7 +2,7 @@ import {bridgeImpact,siteImpact} from "./supply";
 import {flightHeight} from "./weapons";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
-import {BOMB_COST,CAP,DEMO_COST,benefit,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
+import {BOMB_COST,CAP,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
 import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
@@ -239,8 +239,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     if(!state)return;
     director(false);focus(state.outposts[selected]??bridge(selected-8));dialog.close();
   };
-  $("op-flank").onclick=()=>{send({type:"command",text:"Feint east, then flank west with tanks and attack HQ"});};
-  $("op-cut").onclick=()=>{send({type:"command",text:"Cut enemy supply lines"});};
+  $("op-flank").onclick=()=>{send(commandFor("Feint east, then flank west with tanks and attack HQ"));};
+  $("op-cut").onclick=()=>{send(commandFor("Cut enemy supply lines"));};
   for(const b of $("leadership").querySelectorAll("button"))b.onclick=()=>send({type:"commander",name:b.textContent as Leader});
   function previewText(){
     const s=state,inp=$("order-input") as HTMLTextAreaElement|null;
