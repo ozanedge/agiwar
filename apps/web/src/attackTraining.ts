@@ -1,13 +1,14 @@
 import {armyFor,unitCost} from "../../../shared/doctrine";
 import {pushIntent,splitHint} from "./noRetreat";
-import {commandFor} from "../../../shared/front";
+import {CAP,commandFor} from "../../../shared/front";
 import {stubMix} from "../../../shared/spec";
 import type {Camp,ClientMsg,StateMsg} from "../../../shared/types";
 import {targetClass,roleName,trainableFor,UNIT_STATS,type Faction,type UnitType} from "../../../shared/units";
 import "./attackTraining.css";
 
 type Mix=Camp["production"]["mix"];
-type Snapshot={state:Pick<StateMsg,"faction"|"armyDoctrine"|"units"|"you">,attack:Camp["production"]};
+type TrainingView=Pick<StateMsg,"faction"|"armyDoctrine"|"units"|"you"|"incomePerSec"|"bonuses"|"outposts"|"front"|"queuedInvest">;
+type Snapshot={state:TrainingView,attack:Camp["production"]};
 type Change=Extract<ClientMsg,{type:"setMix"}>;
 
 export function orderLabel(text:string,faction:Faction){
@@ -76,6 +77,25 @@ export function splitPair(mix:Mix,left:UnitType,right:UnitType){
   }};
 }
 
+// Show the steady training cycle, not the ETA of a unit. Training is
+// staggered by unit type and a missed funding window does not queue a spawn.
+export function trainingRate(s:TrainingView){
+  const factories=s.outposts.filter(a=>a.owner===s.you&&a.linked&&a.facility==="Factory").length;
+  // Income upgrades fund more purchases. Only linked factories speed the
+  // production schedule. Remove the bonus included in the displayed income.
+  return s.incomePerSec/s.bonuses.income*(1+0.2*factories);
+}
+
+export function cycleSeconds(rate:number,cost:number,budget:number,share:number){
+  if(!(rate>0&&budget>0&&share>0))return null;
+  return Math.max(1,Math.round(cost/(rate/10*(budget/100*share))))/10;
+}
+
+function paceText(seconds:number){
+  const n=Math.max(1,Math.round(seconds));
+  return n<120?n+"s":Math.floor(n/60)+"m"+(n%60?" "+n%60+"s":"");
+}
+
 export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefined,send:(cmd:Change)=>void){
   const dialog=document.createElement("dialog");
   dialog.id="attack-training";
@@ -92,7 +112,7 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       </div>
       <div class="training-force"></div>
     </section>
-    <p>Adding or removing a unit splits spending evenly. Fine-tune two units below.</p>
+    <p>Adding or removing a unit splits spending evenly. Adjust a pair below. Battle continues.</p>
     <div class="training-options"></div>
     <section class="training-tune" aria-label="Adjust spending">
       <select class="training-pair" aria-label="Units to adjust"></select>
@@ -104,8 +124,10 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
   dialog.onkeydown=e=>e.stopPropagation();
   document.body.appendChild(dialog);
   const get=<T extends HTMLElement=HTMLElement>(name:string)=>dialog.querySelector<T>(".training-"+name)!;
-  function update(state:Pick<StateMsg,"units"|"you">){
+  let updatePace:(state:TrainingView)=>void=()=>{};
+  function update(state:TrainingView){
     if(!dialog.open)return;
+    updatePace(state);
     const {infantry,armor,air,rocketTeams,mobile,retreating}=trainingContacts(state);
     const teams=rocketTeams+" rocket "+(rocketTeams===1?"team":"teams");
     function show(key:string,value:string|number){
@@ -128,6 +150,8 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
     const roster=trainableFor(faction);
     const army=armyFor(armyDoctrine);
     const budget=attack.budgetPct;
+    let rate=trainingRate(snapshot.state);
+    let stale=false;
     const before={...attack.mix};
     let mix=before;
     const options=get("options");
@@ -188,15 +212,34 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       select.onchange=choose;
       choose();
     }
+    function blocked(state:TrainingView){
+      if(!budget)return "Attack has no funding.";
+      if(state.front.strength>=CAP)return "Army full. Training needs a free slot.";
+      if(state.queuedInvest)return "Saving for research. Training is paused.";
+      return "";
+    }
+    let pause=blocked(snapshot.state);
+    updatePace=state=>{
+      if(stale)return;
+      const next=trainingRate(state),message=blocked(state);
+      if(next===rate&&message===pause)return;
+      rate=next;
+      pause=message;
+      refresh();
+    };
     function refresh(){
       const total=roster.reduce((sum,u)=>sum+(mix[u]??0),0);
       rows.forEach((row,i)=>{
         const weight=mix[roster[i]]??0;
         row.setAttribute("aria-pressed",String(weight>0));
-        row.querySelector("b")!.textContent=weight?"✓ "+Math.round(weight/total*100)+"%":"Add";
+        const cycle=weight&&cycleSeconds(rate,unitCost(roster[i],armyDoctrine),budget,weight/total);
+        const pace=cycle?"\n~1 per "+paceText(cycle):"";
+        row.querySelector("b")!.textContent=weight?"✓ "+Math.round(weight/total*100)+"%"+pace:"Add";
       });
-      apply.disabled=!attackChanges(faction,before,mix).length;
-      get("status").textContent=total?"Battle continues. Staff orders can change training later.":"Select at least one unit.";
+      apply.disabled=stale||!attackChanges(faction,before,mix).length;
+      if(stale)return;
+      get("status").textContent=!total?"Select at least one unit.":
+        pause||"Estimated pace needs credits and space. Staff can change training.";
     }
     reset.disabled=!army||army.roster!==faction;
     reset.onclick=()=>{if(army){mix=army.attackMix;setPairs();}};
@@ -204,6 +247,7 @@ export function attackTraining(button:HTMLButtonElement,read:()=>Snapshot|undefi
       const live=read();
       if(!live||live.state.armyDoctrine!==armyDoctrine||live.state.faction!==faction||
         live.attack.budgetPct!==budget||roster.some(u=>(live.attack.mix[u]??0)!==(before[u]??0))){
+        stale=true;
         apply.disabled=true;
         get("status").textContent="Orders changed. Reopen Attack training to see the latest mix.";
         return;
