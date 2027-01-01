@@ -239,6 +239,43 @@ test("operations controls issue real commands and the timeline seeks recorded st
       assert.deepEqual(camera,atHome);
       assert.equal(commands.length,before);
       get("ops-open").click();
+      // The support camera is a view change only. Losing sight must immediately
+      // remove any previous target, even when the launcher is still reloading.
+      const spotted={...structuredClone(contact),outposts:depots(),resources:380,
+        units:[{id:41,owner:1-you,unit:"tank",hp:10,x:260,y:380},
+               {id:42,owner:1-you,unit:"gunner",hp:5,x:261,y:382}]};
+      ctrl.receive(spotted);
+      const view=get("support-camera"),group=get("op-group");
+      assert.ok(view&&group,"both views show fire support status");
+      assert.equal(get("support-ready").textContent,"Ready");
+      assert.equal(get("support-view").textContent,"View 2");
+      assert.match(view["aria-label"],/2 targets.*barrage radius/i);
+      assert.match(get("op-support-status").textContent,/Both weapons ready/);
+      group.click();
+      assert.equal(get("operations").open,false);
+      const atGroup={...camera};
+      assert.notDeepEqual(atGroup,atHome);
+      get("home-camera").click();
+      events.keydown({key:"g",target:new HTMLInputElement()});
+      events.keydown({key:"g",shiftKey:true});
+      assert.deepEqual(camera,atHome);
+      events.keydown({key:"g",preventDefault:noop});
+      assert.deepEqual(camera,atGroup);
+      get("home-camera").click();
+      spotted.front.command.nextSalvo=spotted.tick+11;
+      ctrl.receive(spotted);
+      assert.equal(get("support-ready").textContent,"2s");
+      view.click();
+      assert.deepEqual(camera,atGroup,"players can scout during reload");
+      get("home-camera").click();
+      ctrl.receive({...spotted,units:[]});
+      assert.equal(get("support-view").textContent,"No targets");
+      assert.equal(group.disabled,true);
+      events.keydown({key:"g",preventDefault:()=>assert.fail("no ground contacts")});
+      view.click();
+      assert.deepEqual(camera,atHome);
+      assert.equal(commands.length,before);
+      get("ops-open").click();
       get("op-guard").click();get("op-push").click();
       assert.deepEqual(commands.slice(-2),[
         {type:"setRally",x:260,y:home,supply:true},
