@@ -56,6 +56,10 @@ If credits are short, automatic production pauses while you save. Select the sam
 
 Select **Leave** (the flag in the top bar) or the × on the army picker. **Keep playing** dismisses the dialog. **Surrender** concedes the match and shows the results and replay. **Quit to menu** ends the match and returns to the invite screen. Both choices clear the solo save or award your online opponent a win. The battle continues while the dialog is open. Leaving the matchmaking queue before pairing is free.
 
+## Staging a flank
+
+Right-click or hold on an outpost and choose **Combat rally** to concentrate forces there for 30 seconds while engineers keep capturing neutral sites. Pick a lightly defended approach, then use **Push enemy HQ** in Operations when ready. The existing **Secure site** and **Defend site** orders still use your field commander.
+
 ## Fire support
 
 Right-click or hold near a group of enemies. Hover or focus a weapon to preview its footprint. Each order needs at least one spotted ground enemy or enemy outpost inside the circle. Select the weapon to commit at that location. Lead moving targets. Both sides see the incoming fire on the field and map.
@@ -64,6 +68,8 @@ Right-click or hold near a group of enemies. Hover or focus a weapon to preview 
 | --- | ---: | ---: | --- | --- |
 | Cluster barrage | 300 | 64 cells | 2.5s, 3.3s, 4.1s | Packed infantry |
 | Siege missile | 380 | 44 cells | 3.5s | Tanks, towers and outposts |
+
+The field menu counts all visible enemy ground targets and hostile outposts within each blast radius. It also shows how many match the weapon’s specialty and when the first wave will land. An outpost on its own takes damage only.
 
 These two weapons share a 60-second reload per player. Each wave checks current positions, deals full damage near the center and tapers to 35% at the edge. Friendly forces, aircraft and headquarters are safe from fire support. The existing air raid has a separate cooldown.
 

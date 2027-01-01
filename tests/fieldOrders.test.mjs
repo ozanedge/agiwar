@@ -225,3 +225,65 @@ test("raid advice tracks public radar and only visible, operational air defenses
   launcher.unit="rocket";s.units=[];
   assert.ok(!air().hint,"losing contact removes the warning");
 });
+
+test("fire support shows all ground contacts, specialty counts and delay before spending",()=>{
+  for(const you of [0,1]){
+    const s=fixture(),point={x:260,y:400},t={kind:"ground",point};
+    s.you=you;
+    const at=(unit,dx,owner=1-you,hp=100)=>({unit,x:point.x+dx,y:point.y,owner,hp});
+    s.units=[at("gunner",0),at("gunner",64),at("gunner",65),
+      at("tank",30,you),at("jet",5),at("turret",10,1-you,0)];
+    const cluster=()=>choice(s,t,"cluster"),siege=()=>choice(s,t,"siege");
+    assert.equal(siege().blocked,undefined);
+    assert.match(siege().hint,/1 in zone · 0 vehicles or buildings/);
+    assert.match(siege().hint,/Impact in 3.5s · 15s unit disable/);
+    assert.match(cluster().hint,/2 in zone · 2 infantry/);
+    assert.match(cluster().hint,/3 waves from 2.5s · 15s unit disable/);
+    s.units=[at("tank",44),at("turret",0),at("gunner",45)];
+    assert.match(siege().hint,/2 in zone · 2 vehicles or buildings/);
+    assert.match(cluster().hint,/3 in zone · 1 infantry/);
+    s.units.pop();
+    assert.match(cluster().hint,/2 in zone · 0 infantry/);
+    s.units=[];
+    assert.match(cluster().blocked,/No ground targets/);
+    assert.match(siege().blocked,/No ground targets/);
+  }
+});
+
+test("outposts are targets but the preview never promises a unit disable on a bare site",()=>{
+  const s=fixture(),post=s.outposts[2];
+  post.owner=1;
+  const t={kind:"post",point:post,index:2,owner:1};
+  for(const icon of ["cluster","siege"]){
+    const row=choice(s,t,icon);
+    assert.equal(row.blocked,undefined);
+    assert.match(row.hint,/1 outpost in zone/);
+    assert.match(row.hint,/Damage only/);
+    assert.doesNotMatch(row.hint,/disable/);
+  }
+  s.units=[{unit:"gunner",owner:1,hp:70,x:post.x,y:post.y}];
+  assert.match(choice(s,t,"siege").hint,/2 in zone · 1 vehicle or building/);
+  assert.match(choice(s,t,"cluster").hint,/2 in zone · 1 infantry/);
+  post.hp=0;
+  assert.match(choice(s,t,"siege").hint,/1 in zone · 0 vehicles or buildings/);
+});
+
+test("Combat rally at a site keeps engineers on supply duty without replacing Secure or Defend",()=>{
+  for(const you of [0,1]){
+    const s=fixture();
+    s.you=you;
+    for(const [index,post] of s.outposts.entries()){
+      for(const owner of [-1,0,1]){
+        post.owner=owner;
+        const t={kind:"post",index,owner,point:{x:0,y:0}};
+        const rally=choice(s,t,"supply");
+        assert.equal(rally?.label,"Combat rally");
+        assert.deepEqual(rally.action,{type:"setRally",x:post.x,y:post.y,supply:true});
+        assert.equal(rally.blocked,undefined);
+        assert.equal(choice(s,t,owner===you?"shield":"flag").action.action,owner===you?"defend":"secure");
+        post.owner=(owner+1)%2;
+        assert.equal(describe(s,t),null);
+      }
+    }
+  }
+});
