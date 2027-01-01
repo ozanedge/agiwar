@@ -1,7 +1,7 @@
 import type {GameState} from "./sim";
 import {WEAPONS, RELOAD_TICKS, DISABLE_TICKS, blastScale, contacts, groundClass, lastImpact, type Aim} from "../../shared/fireSupport";
 import type {Point,Intel,Order} from "../../shared/front";
-import {RAID_TICKS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,coveringRadar,coveringUnit,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
+import {RAID_TICKS,RAID_RADIUS,INTERCEPT_TICKS,BOMB_COST,DEMO_COST,LANES,RIVER,bridge,climate,controlsBridge,coveringRadar,coveringUnit,dist,flank,flyingAt,hq,network,plan} from "../../shared/front";
 import type {UnitState} from "../../shared/types";
 import {UNIT_STATS,disabledTicksLeft} from "../../shared/units";
 
@@ -159,7 +159,7 @@ function ordnance(g:GameState){
     }
     if(g.tick!==flight.end)continue;
     if(flight.stopped){both(g,at,"Air defense intercepted the bomber",4);continue;}
-    const radius=flight.shell?24:54;
+    const radius=flight.shell?24:RAID_RADIUS;
     for(const u of g.units)if(u.owner!==flight.owner&&!UNIT_STATS[u.unit].flying&&dist(at,u)<radius){
       u.hp-=(flight.shell?28:124)*(1-.6*dist(at,u)/radius);
     }

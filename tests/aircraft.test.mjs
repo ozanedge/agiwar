@@ -190,3 +190,33 @@ test("an inbound bomber can only be stopped on the remaining route",()=>{
     assert.equal(cover(),undefined);
   }
 });
+
+test("neutral bomber warning matches ground damage on the open square including its corners",()=>{
+  for(const you of [0,1]){
+    const g={...game,tick:0,...structuredClone({players:game.players,outposts:game.outposts,front:game.front})};
+    const site=g.outposts[3];
+    site.owner=-1;
+    const unit=(name,x,y)=>({unit:name,x:site.x+x,y:site.y+y,hp:200,owner:you,disabledUntil:100});
+    const inside=unit("gunner",53,53),edge=unit("gunner",54,0),tower=unit("turret",-53,-53);
+    const plane=unit("gunship",0,0),dead={...unit("gunner",0,0),hp:0},enemy={...unit("gunner",0,0),owner:1-you};
+    g.units=[inside,edge,tower,plane,dead,enemy];
+    g.players[1-you].resources=500;
+    assert.equal(api.strike(g,1-you,3),"");
+    const view={you,tick:0,front:g.front,outposts:g.outposts,units:g.units};
+    const alert=()=>api.incomingRaid(view);
+    assert.equal(alert().units,2);
+    assert.equal(alert().seconds,"4.0");
+    view.units=[plane,edge,dead,enemy];
+    assert.equal(alert(),undefined);
+    site.owner=you;
+    assert.equal(alert().units,0);
+    site.owner=1-you;
+    assert.equal(alert(),undefined);
+    view.units=[tower];
+    assert.equal(alert().units,1,"ownership change does not protect troops");
+    for(g.tick=1;g.tick<=40;g.tick++)api.beforeTick(g);
+    assert.ok(inside.hp<200&&tower.hp<200);
+    assert.deepEqual([edge.hp,plane.hp,enemy.hp],[200,200,200]);
+    assert.equal(alert(),undefined);
+  }
+});

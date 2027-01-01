@@ -2,7 +2,8 @@ import {UNIT_STATS,canTargetAir,disabledTicksLeft} from "./units.js";
 import type {Outpost, UnitState} from "./types";
 export type Point = { x:number; y:number };
 export const CAP = 180, BOMB_COST = 220, DEMO_COST = 110;
-export const RAID_TICKS = 40, INTERCEPT_TICKS = 6;
+// Raid damage uses dist() below, a square with an exclusive outer edge.
+export const RAID_TICKS = 40, INTERCEPT_TICKS = 6, RAID_RADIUS = 54;
 export const LANES = [144, 378];
 export const ROWS = [144, 312, 486, 654];
 export const BRIDGES = [...LANES, 258];
