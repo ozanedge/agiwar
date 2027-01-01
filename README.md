@@ -86,6 +86,8 @@ Ground troops and hovering aircraft automatically look for a way around a blocke
 
 ## Direct your generals
 
+**Move forces** sends a map maneuver to the field commander. For example, “Flank west with tanks and attack HQ” uses your current forces and keeps the budget and training mix intact. **Relay order** sends a directive to the whole staff. Include an explicit request like “Train more tanks” to change production. Feint & flank and Cut supply in Operations always preserve production.
+
 Type an order to preview it, then press Enter to send it. Open **Operations** to see supply lines and routes. White dashes show the main advance and violet dashes show a diversion. Try these orders.
 
 - Distract east, then flank west with tanks and attack HQ

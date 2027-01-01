@@ -163,3 +163,14 @@ export function plan(posts:Outpost[], units:UnitState[], bridges:number[], p:num
     manual:!!input||focus>=0,hold:hold||baseGuard,reaction:"",lossBase:cmd.lost};
 }
 export const tacticalWords=/\b(push|take|attack|advance|capture|secure|flank|cross|rush|raid|strike|hold|defend|cover|protect|guard|retreat|cut|distract|seize|withdraw|divert|decoy|feint|breach|surround|encircle|west|east|north|south|behind|fall back|around)\w*/i;
+
+// A route can name the forces to deploy ("flank with tanks") without asking
+// the advisor to rebuild every camp. Explicit spending and training requests
+// still go to the full staff, including combined economic and field orders.
+const objectiveWords=/\b(?:hq|headquarters|bases?|west|east|north|south|bridges?|ford|outposts?|oil|factor(?:y|ies)|radar|artillery|suppl(?:y|ies)|flank\w*|feint\w*|decoy|with|diversion|fall back|retreat|withdraw)\b/i;
+const productionWords=/\b(?:train\w*|recruit\w*|produc\w*|build|building|builds|buy\w*|make|manufactur\w*|fund\w*|spend\w*|invest\w*|allocat\w*|budget\w*|income|saving\w*|econom\w*|research|prioriti[sz]\w*|camps?|mix|more|fewer|less)\b|\d\s*%(?!\s*(?:of .*?\b(?:die|lost)|die|loss|casual))/i;
+export function commandFor(text:string) {
+  const command={type:"command" as const,text};
+  return tacticalWords.test(text)&&objectiveWords.test(text)&&!productionWords.test(text)
+    ? {...command,maneuver:true as const}:command;
+}

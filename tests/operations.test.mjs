@@ -84,6 +84,11 @@ test("operations controls issue real commands and the timeline seeks recorded st
     get("op-action").click();
     assert.deepEqual(commands,[{type:"front",action:"secure",index:1},{type:"front",action:"strike",index:1},{type:"front",action:"demolish",index:1}]);
     assert.equal(get("operations").open,true);
+    get("op-flank").click();get("op-cut").click();
+    assert.deepEqual(commands.slice(-2),[
+      {type:"command",text:"Feint east, then flank west with tanks and attack HQ",maneuver:true},
+      {type:"command",text:"Cut enemy supply lines",maneuver:true}
+    ]);
     const launched=structuredClone(s);
     launched.tick=2;
     launched.front.flights.push({origin:{x:260,y:780},x:378,y:144,owner:0,start:1,end:81,stopped:false});
