@@ -4,7 +4,7 @@ import {build} from "esbuild";
 
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from "./apps/web/src/fieldOrders";
-  export {rallyDuty} from "./apps/web/src/rallyDuty";
+  export {rallyDuty,siteRally} from "./apps/web/src/rallyDuty";
   export {menuPosition} from "./apps/web/src/fieldMenu";
   export {flightHeight} from "./apps/web/src/weapons";
   export {elevationAt} from "./shared/terrain";
@@ -472,5 +472,36 @@ test("canceling from a marked unit restores camp behavior and preserves Combat r
     assert.deepEqual(after.rally,flag);
     assert.ok(after.units.filter(u=>u.owner===p).every(u=>!api.activeTactic(after,u)));
     assert.ok(!describe(after,t)?.rows.some(r=>r.action.type==="cancelFieldOrder"));
+  }
+});
+
+test("Operations lets either side rally to held sites without changing the Defend order",()=>{
+  for(const you of [0,1]){
+    const s=fixture();
+    s.you=you;
+    s.bases=[{...hq(you),owner:you,hp:400,maxHp:400}];
+    const home=choice(s,{kind:"base",owner:you,point:hq(you)},"shield");
+    assert.match(home.hint,/Engineers defend/);
+    assert.equal(home.action.action,"defendHQ");
+    for(const [index,a]of s.outposts.entries()){
+      const t={kind:"post",owner:you,index,point:a};
+      a.owner=you;
+      assert.equal(choice(s,t,"shield").detail,"With engineers");
+      assert.equal(choice(s,t,"shield").action.action,"defend");
+      const msg=api.siteRally(s,index);
+      assert.deepEqual(msg,choice(s,t,"supply").action);
+      assert.deepEqual(msg,{type:"setRally",x:a.x,y:a.y,supply:true});
+      a.hp=0;
+      assert.equal(api.siteRally(s,index),null);
+      a.hp=a.maxHp;
+      a.ruinedUntil=s.tick+1;
+      assert.equal(api.siteRally(s,index),null);
+      a.ruinedUntil=s.tick;
+      for(const owner of [-1,1-you]){
+        a.owner=owner;
+        assert.equal(api.siteRally(s,index),null);
+      }
+    }
+    for(const index of [-1,8,9])assert.equal(api.siteRally(s,index),null);
   }
 });

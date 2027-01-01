@@ -147,6 +147,7 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       if(impact)status+=" · "+impact;
       rows.push({label:own?"Defend site":"Secure site",icon:own?"shield":"flag",action:front(own?"defend":"secure",t.index),
         hint:own?raidDefense(s,a)?.label:undefined,
+        detail:own?"With engineers":undefined,
         blocked:ruins?"Site in ruins":undefined});
       if(!own)rows.push({label:"Air raid",icon:"plane",detail:BOMB_COST+" cr",action:front("strike",t.index),
         hint:ruins?undefined:raidRisk(s,a)?.warning,
@@ -171,7 +172,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       const own=t.owner===p;
       title=own?"Your headquarters":"Enemy headquarters";tone=side(t.owner);
       status=Math.ceil(base.hp)+" / "+base.maxHp+" HP";
-      rows.push({label:own?"Defend HQ":"Attack HQ",icon:own?"shield":"attack",action:front(own?"defendHQ":"attackHQ",t.owner)});
+      rows.push({label:own?"Defend HQ":"Attack HQ",icon:own?"shield":"attack",action:front(own?"defendHQ":"attackHQ",t.owner),
+        hint:own?"Engineers defend too. Combat rally lets them claim sites.":undefined});
       rally();
       break;
     }
