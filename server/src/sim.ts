@@ -717,6 +717,30 @@ function beginDetours(g: GameState) {
   detoursLeft = DETOUR_BUDGET - priority.size;
 }
 
+// A short detour uses the spatial index directly. For a long search the
+// formation stays still until we return, so mark blocked cells just once.
+// Reuse the parent grid. Only untouched cells can enter the queue later.
+const DETOUR_SCAN_AFTER = 32;
+function markBlockers(g: GameState, u: UnitState, left: number, top: number) {
+  const layer = layerOf(u);
+  if (layer < 0) return;
+  const radius = footOf(u), limit = DETOUR_RADIUS + radius + occMaxFoot;
+  for (const o of g.units) {
+    if (o === u || o.hp <= 0 || Math.abs(o.x - u.x) > limit || Math.abs(o.y - u.y) > limit || layerOf(o) !== layer) continue;
+    const need = radius + footOf(o);
+    // Match unitBlocked: a unit already inside a footprint may move out.
+    const prior = Math.hypot(o.x - u.x, o.y - u.y) + 1e-9;
+    const x0 = Math.max(0, Math.floor(o.x - left - need)), x1 = Math.min(SIDE - 1, Math.ceil(o.x - left + need));
+    const y0 = Math.max(0, Math.floor(o.y - top - need)), y1 = Math.min(SIDE - 1, Math.ceil(o.y - top + need));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const n = y * SIDE + x;
+      if (parent[n] !== -1) continue;
+      const d = Math.hypot(o.x - (left + x), o.y - (top + y));
+      if (d < need && d <= prior) parent[n] = -2;
+    }
+  }
+}
+
 function findDetour(g: GameState, u: UnitState, tx: number, ty: number, field?: Int32Array) {
   const start = field ? field[u.y * GRID_W + u.x] : cheb(u.x, u.y, tx, ty);
   const left = u.x - DETOUR_RADIUS, top = u.y - DETOUR_RADIUS;
@@ -727,6 +751,7 @@ function findDetour(g: GameState, u: UnitState, tx: number, ty: number, field?: 
   queue[0] = CENTER;
   let tail = 1;
   for (let head = 0; head < tail; head++) {
+    if (head === DETOUR_SCAN_AFTER) markBlockers(g, u, left, top);
     const k = queue[head], cx = k % SIDE, cy = Math.floor(k / SIDE);
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
       const nx = cx + i * side, ny = cy + j * side;
@@ -735,7 +760,9 @@ function findDetour(g: GameState, u: UnitState, tx: number, ty: number, field?: 
       if (parent[n] !== -1) continue;
       parent[n] = k;
       const x = left + nx, y = top + ny;
-      if (!canEnter(g, u, x, y)) continue;
+      if (head < DETOUR_SCAN_AFTER) {
+        if (!canEnter(g, u, x, y)) continue;
+      } else if (!inBounds(x, y) || (!flying(u) && !passable(g, x, y))) continue;
       const score = field ? field[y * GRID_W + x] : cheb(x, y, tx, ty);
       if (score < start) {
         // Stop at the first cell past the obstruction. Store in reverse for pop().
