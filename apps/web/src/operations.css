@@ -55,6 +55,8 @@
 #operations .ops-rally .ops-row{margin:6px 0}
 #operations .ops-rally button{flex:auto;padding:5px 8px}
 #operations .ops-rally span{color:var(--dim)}
+#operations #op-convert:not([hidden]){display:block;width:100%;margin-top:8px;padding:8px;color:var(--accent);border-color:currentColor}
+#operations #op-convert[hidden]{display:none}
 #operations #reports{font:13px/1.6 ui-monospace,monospace;white-space:pre-line;overflow:auto;max-height:122px;color:#cbe6e6}
 #operations summary{cursor:pointer;color:#69e7d3;font-weight:600}
 #operations button:disabled{opacity:.55}

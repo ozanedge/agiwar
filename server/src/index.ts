@@ -513,8 +513,8 @@ export async function handle(room: Room, ws: Receiver, msg: ClientMsg) {
     const supply=msg.supply===true;
     g.players[player].rally = { x, y, until: g.tick + 30 * TICK_HZ, ...(supply?{supply}:{}) };
     send(ws, { type:"notice", level:"info", text:supply
-      ? "Combat rally · Engineers will secure neutral outposts for 30s."
-      : "Rally point set — forces will concentrate there." });
+      ? "Combat rally · Engineers prioritize neutral sites for 30s."
+      : "Rally everyone · Engineers follow the flag for 30s." });
     return;
   }
 

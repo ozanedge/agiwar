@@ -1,3 +1,4 @@
+import {activeRally,rallyDuty} from "./rallyDuty";
 import {forceSummary} from "./deployment";
 import {supportView} from "./supportView";
 import {incomingStrike} from "./incomingStrike";
@@ -14,7 +15,6 @@ import {color,cyan,gold,recordImpact,red,warFX,type Mark} from "./warfx";
 import "./operations.css";
 
 const $=(id:string)=>document.getElementById(id)!;
-const activeRally=(s:StateMsg)=>s.rally&&s.rally.until>s.tick?s.rally:null;
 function rallyLabel(s:StateMsg,flag:NonNullable<StateMsg["rally"]>){
   const own=dist(flag,hq(s.you))===0,enemy=dist(flag,hq(1-s.you))===0;
   const target=own?"our HQ":enemy?"enemy HQ":flag.x+" / "+flag.y;
@@ -49,7 +49,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       <div class="ops-row"><button id="op-guard">Guard our HQ</button><button id="op-push" aria-describedby="op-supply">Push enemy HQ</button><button id="op-cancel" disabled>Cancel</button></div>
       <div class="op-supply-box"><span id="op-supply"></span>
         <button id="op-link" hidden></button></div>
-      <span id="op-rally-hint">Engineers keep capturing neutral sites.</span>
+      <span id="op-rally-hint"></span>
+      <button id="op-convert" aria-describedby="op-rally-hint" hidden>Switch to Combat rally · 30s</button>
     </div>
     <button id="op-enemy" aria-keyshortcuts="E" hidden></button>
     <div class="ops-rally"><strong>Fire support</strong>
@@ -64,7 +65,7 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
     <p>Surviving enemy ground units and turrets are disabled for ${DISABLE_TICKS/10}s after the last hit. Send forces in while the countdown is running. Disabled troops cannot move, fire, intercept bombers or contest outposts.</p>
     <p>Hold a site with ground units for 10s or builders for 4s. Destroy hostile buildings to capture the ruins after 12s. Cut routes disable sites. Isolated ground units lose 26% speed and 30% damage. The push preview shows supply at the enemy HQ and the fewest sites needed to reach it. Conditions can change along the way. View selects a site without issuing an order.</p>
     <p>Secure the nearest bridgehead or get ground forces close to demolish a bridge for 45s. The central ford stays open. Raid warnings use connected enemy radar and spotted air defenses. Unseen or moving units can still intercept. Direct rocket and missile hits down any aircraft. Radar and anti-air units can intercept bombers. Rain slows ground troops and reduces accuracy and sight. Darkness shortens sight.</p>
-    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. When you have sight of the enemy HQ, click its health bar above the minimap or press E to look there. The nearby count in Operations includes your active units capable of damaging the HQ. They may still be out of range. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers keep capturing sites. Shift-double-click or choose Rally everyone to bring them too. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
+    <p>Only the Operations map shows supply lines and orders. White dashes show the main route and purple dashes show a diversion. A gold ring marks the active rally instead. The HQ badge counts active enemies spotted nearby that can damage your base. Press H to look home. When you have sight of the enemy HQ, click its health bar above the minimap or press E to look there. The nearby count in Operations includes your active units capable of damaging the HQ. They may still be out of range. Guard our HQ for a raid, then Push enemy HQ to counterattack. Cancel ends the rally and returns control to the field commander. Right-click the battlefield or hold on touchscreens for field orders. Double-click for a 30s Combat rally. Engineers seek neutral sites first, then join the rally. Shift-double-click or choose Rally everyone to bring them too. Switch to Combat rally here to keep the flag in place and restart its 30s timer. Drag to pan, scroll to zoom. M opens this map, C follows battles, H returns to HQ. O opens Orders, B opens Budget, A opens Artifacts, I toggles immersive view.</p></details>
     </section></div>`;
   document.body.appendChild(dialog);
   const playback=document.createElement("div");
@@ -317,6 +318,12 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   }
   $("op-guard").onclick=()=>rallyHQ(true);
   $("op-push").onclick=()=>rallyHQ(false);
+  const convert=$("op-convert");
+  convert.onclick=()=>{
+    if(!state||!dialog.open||playing||over||preview)return;
+    const action=rallyDuty(state).convert;
+    if(action)send(action);
+  };
   $("op-cancel").onclick=()=>send({type:"front",action:"cancelRally",index:0});
   $("op-see").onclick=()=>{
     if(!state)return;
@@ -434,11 +441,14 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
       choose(site);
       $("site-name").focus();
     };
-    $("op-rally-hint").textContent=flag?.supply&&[0,1].some(owner=>dist(flag,hq(owner))===0)?"Select the same HQ to refresh the timer.":"Engineers keep capturing neutral sites.";
+    const duty=rallyDuty(s);
+    convert.hidden=!duty.convert||!!preview||playing||over;
+    $("op-rally-hint").textContent=!convert.hidden
+      ?(duty.open?duty.sites+" available. Keep this flag and release engineers.":"Keep this flag. Engineers can split off when a site opens.")
+      :flag?.supply&&[0,1].some(owner=>dist(flag,hq(owner))===0)?"Select the same HQ to refresh the timer.":"With Combat rally, engineers seek neutral sites first.";
     if(rally&&!preview){
       $("op-phase").textContent=rally;
-      const duty=flag.supply?"Engineers stay on supply duty.":"All camps are moving to the flag.";
-      $("op-path").textContent=dist(flag,hq(1-p))===0?duty:duty+" "+rallySupply(s,flag)+".";
+      $("op-path").textContent=duty.description+(dist(flag,hq(1-p))===0?"":" "+rallySupply(s,flag)+".");
     }else{
       $("op-phase").textContent=op?(preview?"Preview · ":"")+op.title+"  "+(op.phase+1)+"/"+op.route.length:"Awaiting doctrine";
       $("op-path").textContent=op?(op.decoy?"Diversion · ":"")+[...op.stages.slice(op.phase),...op.queue].join(" / "):"";

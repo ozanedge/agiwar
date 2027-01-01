@@ -285,6 +285,27 @@ test("operations controls issue real commands and the timeline seeks recorded st
     ctrl.receive({...structuredClone(s),rally:{x:123,y:456,until:8}});
     assert.match(get("op-phase").textContent,/Rally everyone.*123.*456.*1s/);
     assert.doesNotMatch(get("op-path").textContent,/keep capturing/);
+    assert.doesNotMatch(get("op-rally-hint").textContent,/keep capturing/);
+    const convert=get("op-convert");
+    assert.equal(convert.hidden,false);
+    const beforeSwitch=commands.length;
+    convert.click();
+    assert.deepEqual(commands.slice(beforeSwitch),[{type:"setRally",x:123,y:456,supply:true}]);
+    const changed={...structuredClone(s),rally:{x:123,y:456,until:300,supply:true}};
+    ctrl.receive(changed);
+    assert.equal(convert.hidden,true);
+    convert.click();
+    assert.equal(commands.length,beforeSwitch+1);
+    assert.match(get("op-phase").textContent,/Combat rally.*123.*456.*30s/);
+    assert.match(get("op-path").textContent,/Engineers seek neutral sites/);
+    const taken={...structuredClone(changed),outposts:changed.outposts.map(a=>({...a,owner:1}))};
+    ctrl.receive(taken);
+    assert.match(get("op-path").textContent,/Engineers join the rally until a site opens/);
+    ctrl.receive({...structuredClone(s),rally:{x:123,y:456,until:0}});
+    assert.equal(convert.hidden,true);
+    convert.click();
+    assert.equal(commands.length,beforeSwitch+1,"expired flags cannot be revived");
+
     ctrl.receive({...structuredClone(s),rally:{x:260,y:780,until:0,supply:true}});
     assert.equal(get("op-cancel").disabled,true);
     assert.ok(atlas.has("#f0efff")&&atlas.has("#cda2ff"),"the operation returns when a rally expires");
