@@ -8,6 +8,7 @@ import {flightHeight} from "./weapons";
 import {raidRisk} from "./raidRisk";
 import {raidCamera} from "./airraid";
 import {WEAPONS,RELOAD_TICKS,DISABLE_TICKS,lastImpact,type Aim} from "../../../shared/fireSupport";
+import {previewOrder} from "./noRetreat";
 import {BOMB_COST,DEMO_COST,benefit,commandFor,controlsBridge,bridge,dist,edges,flank,hq,leaders,plan,tacticalWords,timeCode,type Flight,type Leader,type Order,type Point,type Report} from "../../../shared/front";
 import type {ClientMsg,StateMsg} from "../../../shared/types";
 import {elevationAt,heightAt} from "../../../shared/terrain";
@@ -334,7 +335,8 @@ export function operations(stage:HTMLElement,send:(c:ClientMsg)=>void,camera:()=
   for(const b of $("leadership").querySelectorAll("button"))b.onclick=()=>send({type:"commander",name:b.textContent as Leader});
   function previewText(){
     const s=state,inp=$("order-input") as HTMLTextAreaElement|null;
-    preview=s&&inp&&tacticalWords.test(inp.value)?plan(s.outposts,s.units,s.front.bridges,s.you,s.front.command,s.tick,inp.value):null;
+    const text=previewOrder(inp?.value??"");
+    preview=s&&tacticalWords.test(text)?plan(s.outposts,s.units,s.front.bridges,s.you,s.front.command,s.tick,text):null;
   }
   document.addEventListener("input",ev=>{if((ev.target as HTMLElement).id==="order-input"){previewText();update();}});
   function update(){

@@ -8,6 +8,8 @@ import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } f
 import {setupDraft} from "./staff";
 import {fieldMenu} from "./fieldMenu";
 import {fieldOrders,groundCell,retreatLabel,targetAt} from "./fieldOrders";
+import {choosePush,pushIntent,splitHint} from "./noRetreat";
+import "./noRetreat.css";
 import {commandFor,type Point} from "../../../shared/front";
 import {operations} from "./operations";
 import {commandDock} from "./dock";
@@ -319,6 +321,7 @@ function disconnected(reason:string) {
   recipes.close();
   if(leave.finished || leave.finish())return;
   menu.close();
+  document.querySelector<HTMLDialogElement>("#no-retreat")?.close();
   forgeView?.destroy(); forgeView = null;
   closeArmyPicker?.(); closeArmyPicker = undefined;
   document.getElementById("standby")?.remove();
@@ -1245,6 +1248,7 @@ function hideMatchmaking() { document.getElementById("matchmaking")?.remove(); }
 
 function showEndscreen(won: boolean, draw: boolean, surrendered = false) {
   menu.close();
+  document.querySelector<HTMLDialogElement>("#no-retreat")?.close();
   forgeView?.destroy(); forgeView = null;
   closeArmyPicker?.(); closeArmyPicker = undefined;
   document.getElementById("standby")?.remove();
@@ -2751,8 +2755,21 @@ function buildCommanders() {
   const relay = () => {
     const text=input.value.trim();
     if (!text) return;
-    input.value="";
-    input.dispatchEvent(new Event("input",{bubbles:true}));
+    const intent=pushIntent(text);
+    if(intent==="split"){ showNotice(splitHint,"info"); return; }
+    const clear=()=>{
+      input.value="";
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    };
+    if(intent){
+      if(latestState&&canOrder())choosePush(latestState,intent,orders=>{
+        if(!canOrder()||input.value.trim()!==text)return;
+        clear();
+        orders.forEach(sendCmd);
+      });
+      return;
+    }
+    clear();
     sendCmd(commandFor(text));
   };
   sendButton.onclick=relay;
@@ -2783,13 +2800,24 @@ function syncCommanders() {
   }
   if (latestField) { setText("lbl-field",latestState?"Field Gen. "+latestState.front.command.leader:latestField.label); setText("mem-field", latestField.prompt); }
   const fa = document.getElementById("fgactive");
-  if (fa) {
+  // Keep the focused button alive while the cooldown labels refresh.
+  if (fa && fa.dataset.tactic!==(latestActiveOrder??"")) {
+    fa.dataset.tactic=latestActiveOrder??"";
     if (latestActiveOrder) {
       fa.className = "fgactive on";
-      fa.innerHTML = `<span class="fgtag"></span><button class="fgx" title="Cancel tactic — revert to doctrine">✕</button>`;
+      fa.innerHTML = `<span class="fgtag"></span><button class="fgx" aria-label="Cancel field tactic" title="Cancel tactic — revert to doctrine">✕</button>`;
+      fa.querySelector(".fgtag")!.setAttribute("title",latestActiveOrder);
       fa.querySelector(".fgtag")!.textContent = "⚡ " + latestActiveOrder;
       (fa.querySelector(".fgx") as HTMLButtonElement).onclick = () => sendCmd({ type: "cancelFieldOrder" });
-    } else { fa.className = "fgactive"; fa.innerHTML = `<span class="fgnone">no active tactic</span>`; }
+    } else {
+      fa.className = "fgactive";
+      fa.innerHTML = `<button type="button" class="choose-push" aria-haspopup="dialog" title="Choose which camp keeps fighting when wounded">No retreat</button>`;
+      fa.querySelector("button")!.onclick=()=>{
+        if(latestState&&canOrder())choosePush(latestState,"keep",orders=>{
+          if(canOrder())orders.forEach(sendCmd);
+        });
+      };
+    }
   }
   if (latestAdvisor) { setText("lbl-advisor", latestAdvisor.label); setText("mem-advisor", latestAdvisor.prompt); }
   if (!dragId()) renderSankey();
