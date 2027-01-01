@@ -67,6 +67,8 @@ export interface UnitState {
   // Simulation only. Save unfinished detours so a resumed unit keeps passing on the same side.
   detour?: { tx: number; ty: number; at: number; until: number; steps: number[] };
   rerouteAt?: number;
+  clearingHQ?: boolean; // Simulation only. A wounded ally is yielding the HQ exit.
+  retreating?: boolean; // Owner's view only. Ground unit below its retreat threshold.
   rocketReadyAt?: number; // next launch tick, shared by ground and air targets
   rearming?: boolean; // one-shot jets (Fire/Tesla Jet): spent their shot — flying home to reload on the strip
 }

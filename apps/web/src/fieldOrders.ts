@@ -3,11 +3,16 @@ import {bridgeImpact,rallySupply,siteImpact} from "./supply";
 import {forgePlan} from "../../../shared/armory";
 import {contacts,DISABLE_TICKS,WEAPONS} from "../../../shared/fireSupport";
 import {unitCost} from "../../../shared/doctrine";
-import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, controlsBridge, dist, flank, type Point} from "../../../shared/front";
+import {BOMB_COST, CAP, DEMO_COST, LANES, bridge, hq, controlsBridge, dist, flank, type Point} from "../../../shared/front";
 import {DEFAULT_BUILD_RADIUS, FACTION_TURRET, GRID_SCALE, UNIT_STATS, disabledTicksLeft, roleName} from "../../../shared/units";
 import {elevationAt, isPassable} from "../../../shared/terrain";
-import type {BaseState, ClientMsg, Outpost, StateMsg} from "../../../shared/types";
+import type {BaseState, ClientMsg, Outpost, StateMsg, UnitState} from "../../../shared/types";
 import {flightHeight} from "./weapons";
+
+export function retreatLabel(s:Pick<StateMsg,"you"|"tick">,u:UnitState){
+  if(u.owner!==s.you||!u.retreating||disabledTicksLeft(u,s.tick))return "";
+  return dist(u,hq(s.you))<=6*GRID_SCALE?"Wounded · at HQ":"Wounded · retreating";
+}
 
 export type Target =
   | {kind:"ground"; point:Point}
@@ -108,6 +113,8 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       status=tone+" · "+Math.ceil(u.hp)+" / "+u.maxHp+" HP · "+roleName(u.unit);
       const remaining=disabledTicksLeft(u,s.tick);
       if(remaining)status="Disabled "+Math.ceil(remaining/10)+"s · "+status;
+      const retreat=retreatLabel(s,u);
+      if(retreat)status=retreat+" · "+status;
       const selected=pinned===u.id;
       rows.push({label:selected?"Unpin unit":"Inspect unit",icon:"inspect",action:{type:"inspect",id:selected?null:u.id}});
       rally();
