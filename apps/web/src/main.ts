@@ -13,6 +13,7 @@ import {commandDock} from "./dock";
 import { sheets, sheetFor, type UnitSheet } from "./unitSheets";
 import { projModel } from "./unitProjection";
 import { forgePreview } from "./forgePreview";
+import { lostCounters, recipeBrowser } from "./forgeRecipes";
 import { forgeStock } from "./forgeStock";
 import { startFrames } from "./frames";
 import { tacticalMap } from "./tactical";
@@ -314,6 +315,7 @@ function goHome() { writeSave(null); location.replace("/"); }
 const leave = leaveBattle(solo, () => sendCmd({type:"surrender"}), goHome);
 function disconnected(reason:string) {
   closeTraining();
+  recipes.close();
   if(leave.finished || leave.finish())return;
   menu.close();
   forgeView?.destroy(); forgeView = null;
@@ -368,6 +370,7 @@ function connect() {
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
     else if (msg.type === "gameover") {
       closeTraining();
+      recipes.close();
       if (solo) writeSave(null);
       if (leave.finish()) return;
       showEndscreen(msg.won, msg.draw, msg.surrendered);
@@ -410,6 +413,13 @@ function pairIcon(ult: Ultimate) {
 }
 // ---- FORGE BENCH: two slots; click a card to drop it in a slot, click a slot to clear it ----
 let slotA: number | null = null, slotB: number | null = null;
+const recipes = recipeBrowser(() => latestState, pairIcon, (a,b) => {
+  if (!latestState || !canOrder()) return;
+  slotA = a;
+  slotB = b;
+  updateInventory(latestState);
+  forgeEl.querySelector<HTMLButtonElement>(".forge-inspect")?.focus({preventScroll:true});
+});
 const usedOf = (t: number) => (slotA === t ? 1 : 0) + (slotB === t ? 1 : 0);
 export function resetForge() { slotA = null; slotB = null; }
 function clickArt(i: number, inv: number[]) {
@@ -423,7 +433,7 @@ function clearSlot(which: 0 | 1) { if (which === 0) slotA = null; else slotB = n
 
 // diff-based: only rebuild the cards/bench when inventory or selection changes (no per-frame churn);
 // the active-ultimate clocks tick every frame but only their width/text update (cheap).
-let lastCardSig = "", lastForgeSig = "", lastUltSig = "";
+let lastCardSig = "", lastForgeSig = "", lastUltSig = "", lastCoverageSig = "";
 let forgeView: ReturnType<typeof forgePreview> | null = null;
 const ultRows: { bar: HTMLElement; secs: HTMLElement }[] = [];
 function updateInventory(s: StateMsg) {
@@ -441,6 +451,7 @@ function updateInventory(s: StateMsg) {
   if (sig !== lastCardSig) {
     lastCardSig = sig;
     renderCards(inv,stock);
+    recipes.refresh();
     const amount=stock.pairs+(stock.pairs===1?" forge":" forges");
     const count=document.getElementById("forge-stock")!;
     if(count.textContent!==amount)count.textContent=amount;
@@ -454,6 +465,16 @@ function updateInventory(s: StateMsg) {
   if (bench !== lastForgeSig) { lastForgeSig = bench; renderForge(stock.pairs); }
   const us = s.ultimates ?? [];
   const usig = identity + "|" + us.map((u) => u.id).join(",");
+  const coverage = sig + "|" + usig;
+  if (coverage !== lastCoverageSig) {
+    lastCoverageSig = coverage;
+    if (forgeView && slotA !== null && slotB !== null) {
+      const lost = lostCounters(s,slotA,slotB);
+      const labels = {armor:"armor and bases",infantry:"infantry",air:"aircraft"};
+      forgeView.warning(lost.length ? "After this pair, you’ll need more cards to forge against "+
+        lost.map(t=>labels[t]).join(" or ")+"." : "");
+    }
+  }
   if (usig !== lastUltSig) { lastUltSig = usig; renderUlts(us); }
   for (let i = 0; i < us.length; i++) {
     const r = ultRows[i]; if (!r) continue;
@@ -537,7 +558,11 @@ function renderForge(pairs:number) {
       : army ? "Combine two artifacts to deploy "+army.forges+". Matching pairs work too."
       : "Select two artifacts to preview a unit. You can use two of the same kind.";
     prev.append(hint);
-    btn.disabled = true;
+    const pinned = slotA ?? slotB;
+    btn.textContent = pinned === null ? "Browse recipes" : "Matching recipes";
+    btn.classList.add("recipes-open");
+    btn.setAttribute("aria-haspopup","dialog");
+    btn.onclick = () => { if (canOrder()) recipes.open(pinned); };
   }
   forgeEl.append(bench, prev, btn);
   // Keep both the model and confirmation visible when the rail is short.

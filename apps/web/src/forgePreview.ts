@@ -27,6 +27,10 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
       <svg class="forge-zoom" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
     </button>
     <strong>${name}</strong><span class="forge-role">${role}</span>`;
+  const note = document.createElement("span");
+  note.className = "forge-warning";
+  note.hidden = true;
+  host.appendChild(note);
   const inspect = host.querySelector("button")!;
   const canvas = host.querySelector("canvas")!;
   const placeholder = host.querySelector<HTMLElement>(".forge-placeholder")!;
@@ -111,6 +115,7 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
         <div><dt>Cycle</dt><dd>${seconds}s</dd></div></dl>
         <button class="forge-confirm">Forge ${recipe.name}</button>
       </div>`;
+    view.querySelector(".forge-info")!.prepend(note.cloneNode(true));
     const spin = view.querySelector<HTMLElement>(".forge-spin")!;
     const [left, toggle, right] = spin.querySelectorAll("button");
     const stage = view.querySelector<HTMLElement>(".forge-stage")!;
@@ -162,7 +167,11 @@ export function forgePreview(host: HTMLElement, recipe: Recipe) {
     stage.append(placeholder, canvas);
     view.showModal();
   };
-  return { frame, destroy() {
+  return { frame, warning(text:string) {
+    for (const el of [note,dialog?.querySelector<HTMLElement>(".forge-warning")]) {
+      if (el) { el.hidden = !text; el.textContent = text; }
+    }
+  }, destroy() {
     disposed = true;
     paint = undefined;
     if (dialog?.open) dialog.close();

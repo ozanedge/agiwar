@@ -1,0 +1,51 @@
+#forge .recipes-open {
+  color:#b1f9eb;border-color:#49847e;font:650 13px/1.25 system-ui,sans-serif;
+  background:#133536
+}
+#forge-recipes {
+  width:min(530px,94vw);max-height:90dvh;box-sizing:border-box;
+  padding:16px;border-radius:12px;border:1px solid #477b7c;
+  background:#091b23;color:#e4f2f2;overflow:auto;
+  font:14px/1.35 system-ui,sans-serif;box-shadow:0 18px 48px #0008
+}
+#forge-recipes[open] {display:flex;flex-direction:column;gap:10px}
+#forge-recipes::backdrop {background:#02090eb8}
+#forge-recipes header {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#forge-recipes h2 {margin:0;font-size:20px;letter-spacing:-.02em}
+#forge-recipes p {margin:0;color:#abc6c9;font-size:13px}
+#forge-recipes button {color:#d5edeb;white-space:normal;min-height:36px;border-radius:6px}
+#forge-recipes button:focus-visible {outline:2px solid #bffbef;outline-offset:-3px}
+#forge-recipes .recipes-filters {display:flex;gap:5px;flex-wrap:wrap}
+#forge-recipes .recipes-filters button {flex:auto;padding:6px 9px;font-weight:600}
+#forge-recipes [aria-pressed=true] {background:#92e9d8;color:#07282a}
+#forge-recipes .recipes-status {color:#89d6cd;font-weight:600}
+#forge-recipes .recipes-list {
+  min-height:min(90px,28dvh);display:grid;gap:6px;overflow-y:auto;
+  overscroll-behavior:contain;scrollbar-width:thin
+}
+#forge-recipes .recipes-list:empty {min-height:0}
+#forge-recipes .recipes-list button {
+  display:grid;grid-template-columns:32px minmax(0,1fr) minmax(70px,23%);
+  gap:12px;align-items:center;text-align:left;padding:10px;
+  border-color:#305356;background:#10282f
+}
+#forge-recipes .recipes-list button:hover:enabled {background:#153d41;border-color:#72cdbf;box-shadow:none}
+#forge-recipes .recipes-gem svg {width:100%;display:block}
+#forge-recipes strong {display:block;color:#efffff;font-size:15px}
+#forge-recipes small {display:block;color:#a4e0d8;font-size:13px}
+#forge-recipes .recipes-cost {display:block;font-size:12px;color:#b2c9ce;margin-top:3px}
+#forge-recipes b {font-size:13px;color:#82edd2;text-align:right;overflow-wrap:anywhere}
+#forge-recipes .recipes-list button:disabled {opacity:1;background:#0c2027;border-color:#223840}
+#forge-recipes button:disabled strong,#forge-recipes button:disabled small {color:#b0c1cb}
+#forge-recipes button:disabled b {color:#e5c694;font-size:12px;font-weight:500}
+@media(max-width:425px),(max-height:500px) {
+  #forge-recipes {padding:10px}
+  #forge-recipes[open] {gap:6px}
+  #forge-recipes .recipes-filters button {font-size:12px;padding:4px}
+  #forge-recipes .recipes-list button {grid-template-columns:20px minmax(0,1fr) 72px;gap:6px;padding:8px}
+}
+.forge-warning:not([hidden]) {
+  display:block;font:550 12px/1.35 system-ui,sans-serif;color:#f4d69d;
+  background:#312c23;margin:5px 5px 0;padding:5px 6px;border-radius:4px;text-wrap:balance
+}
+.forge-info .forge-warning:not([hidden]) {margin:0 0 10px;font-size:13px}
