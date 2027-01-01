@@ -67,6 +67,7 @@ const hgBonus = (g: GameState, x: number, y: number) => highGroundBonus(groundHe
 
 /** Everything that belongs to one player: their three camp generals and their field general. */
 export interface PlayerState {
+  engineersTrained?: number; // Absent in old saves and matches without paired engineer duty.
   camps: Camp[];
   fieldGeneral: FieldGeneral;
   resources: number;
@@ -407,6 +408,12 @@ export function applyBridges(g:GameState){
   g.flow=[computeFlow(g,0),computeFlow(g,1)];
 }
 
+export function registerEngineer(g: GameState, u: UnitState) {
+  if (u.camp !== "builder") return;
+  const army = g.players[u.owner];
+  if (army.engineersTrained !== undefined) u.engineerIndex = army.engineersTrained++;
+}
+
 /** Spawn a unit (camp = doctrine) near base, or place a building (camp = null) at `pos`. */
 export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, type?: UnitType, pos?: { x: number; y: number }, scale = 1): UnitState | undefined {
   if(g.units.length>=CAP && g.units.filter(u=>u.owner===owner).length>=CAP)return;
@@ -432,6 +439,7 @@ export function spawnUnit(g: GameState, owner: number, camp: DoctrineId | null, 
     overrideUntil: 0,
     overrideLabel: "",
   };
+  registerEngineer(g, spawned);
   g.units.push(spawned);
   return spawned;
 }

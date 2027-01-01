@@ -4,9 +4,9 @@ import {build} from "esbuild";
 
 const bundle=await build({stdin:{resolveDir:process.cwd(),contents:`
   export {session} from "./server/src/session";
-  export {ARMIES} from "./shared/doctrine";`},
+  export {checkpoint} from "./server/src/index"; export {spawnUnit} from "./server/src/sim"; export {destination} from "./server/src/campaign"; export {ARMIES} from "./shared/doctrine";`},
   bundle:true,format:"esm",write:false,define:{"process.env":"{}"}});
-const {session,ARMIES}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+const {session,ARMIES,checkpoint,spawnUnit,destination}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 
 const pick=(id,modern=true)=>({type:"chooseArmyDoctrine",id,...(modern?{pairedStart:true}:{})});
 const order=(player,elapsed,...commands)=>({id:elapsed,player,elapsed,payload:JSON.stringify(commands)});
@@ -88,4 +88,70 @@ test("intervening commands and duplicate picks respect replay order",async()=>{
     return state(m.room);
   }
   assert.deepEqual(await replay(true),await replay(false));
+});
+
+const attackHQ={type:"front",action:"attackHQ",index:0};
+async function attackOpening(seed,first,enabled=[true,true],observer=0) {
+  const m=session(seed,12000,observer,false,()=>{});
+  for(const p of [first,1-first])m.add([order(p,1,{...pick("ironclad"),...(enabled[p]?{engineerPairs:true}:{})})]);
+  m.add([order(0,101,attackHQ),order(1,101,attackHQ)]);
+  await m.advance(200,2);
+  return m;
+}
+
+test("the two armies assign their own supply escorts independently of spawn IDs and pick order",async()=>{
+  for(const seed of [174161,174162]){
+    const m=await attackOpening(seed,0),g=m.room.game;
+    assert.deepEqual(state(m.room),state((await attackOpening(seed,1,[true,true],1)).room));
+    for(const p of [0,1]){
+      const origin=g.bases[p],first=g.units.find(u=>u.owner===p&&u.camp==="builder");
+      assert.equal(first.engineerIndex,0);
+      assert.equal(destination(g,first).facility,"Oil");
+      spawnUnit(g,1-p,"aggressive");
+      const escort=spawnUnit(g,p,"builder");
+      assert.equal(escort.engineerIndex,1);
+      const op=g.front.commands[p].order;
+      assert.equal(destination(g,escort),op.route[op.phase]);
+      const next=spawnUnit(g,p,"builder");
+      assert.equal(next.engineerIndex,2);
+      assert.equal(destination(g,next).facility,"Factory");
+      first.hp=0;
+      assert.equal(destination(g,escort),op.route[op.phase],"losses cannot renumber active squads");
+      g.players[p].rally={x:origin.x,y:origin.y,until:g.tick+300};
+      assert.equal(destination(g,next),g.players[p].rally);
+      g.players[p].rally.supply=true;
+      assert.equal(destination(g,escort).owner,-1);
+    }
+  }
+});
+
+test("mixed clients and pre-update attacks replay with the original engineer assignments",async()=>{
+  for(const enabled of [[false,false],[true,false],[false,true]]){
+    const m=await attackOpening(174161,1,enabled),g=m.room.game;
+    for(const u of g.units.filter(u=>u.camp==="builder")){
+      assert.equal(u.engineerIndex,undefined);
+      assert.equal(!!destination(g,u).facility,u.id%2===0);
+    }
+  }
+  const m=session(174161,12000,0,false,()=>{});
+  m.add([order(0,1,{...pick("ironclad"),engineerPairs:true})]);
+  await m.advance(20100,201);
+  assert.equal(m.room.started,true);
+  assert.ok(m.room.game.players.every(p=>p.engineersTrained===undefined));
+});
+
+test("solo saves preserve supply alternation and legacy saves keep their own rules",async()=>{
+  const m=session(174162,12000,0,true,()=>{});
+  await m.local(pick("ironclad"));
+  await m.local(attackHQ);
+  const saved=JSON.parse(JSON.stringify(checkpoint(m.room)));
+  const resumed=session(saved.seed,18000,0,true,()=>{},saved).room.game;
+  const engineer=spawnUnit(resumed,0,"builder");
+  assert.equal(engineer.engineerIndex,1);
+  assert.equal(destination(resumed,engineer).facility,undefined);
+  assert.equal(destination(resumed,spawnUnit(resumed,0,"builder")).facility,"Factory");
+  for(const p of saved.game.players)delete p.engineersTrained;
+  for(const u of saved.game.units)delete u.engineerIndex;
+  const old=session(saved.seed,24000,0,true,()=>{},saved).room.game;
+  assert.equal(spawnUnit(old,0,"builder").engineerIndex,undefined);
 });

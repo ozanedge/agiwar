@@ -261,8 +261,13 @@ export function destination(g:GameState,u:UnitState):Point|null{
   if(u.camp==="builder"&&!op.hold){
     // Split engineers across the two supply chains even when an offensive is underway.
     const free=g.outposts.filter(a=>a.owner<0&&a.ruinedUntil<=g.tick);
-    const cost=(a:Point)=>dist(a,u)+(a.x===LANES[u.id%2]?0:70);
-    if(free.length&&(!op.manual||u.id%2===0))return free.sort((a,b)=>cost(a)-cost(b))[0];
+    // On an HQ assault the first engineer secures supply, the next escorts
+    // the attack. Alternate the supply teams between the home Oil and Factory
+    // lanes. Global ID parity can send every new engineer on one side to war.
+    const slot=op.manual&&op.focus===-3?u.engineerIndex:undefined;
+    const lane=slot===undefined?u.id%2:(Math.floor(slot/2)+1-u.owner)%2;
+    const cost=(a:Point)=>dist(a,u)+(a.x===LANES[lane]?0:70);
+    if(free.length&&(!op.manual||(slot??u.id)%2===0))return free.sort((a,b)=>cost(a)-cost(b))[0];
   }
   if(op.decoy && op.phase<2 && (u.camp==="recon"||u.id%4===0&&stats.family!=="tank"))return op.decoy;
   if(u.camp==="defensive"&&!(op.armor&&stats.family==="tank")&&op.focus!==-2){

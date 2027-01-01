@@ -40,6 +40,7 @@ export interface Camp {
 }
 
 export interface UnitState {
+  engineerIndex?: number; // Server-side recruitment order within this army.
   isolated?: boolean;
   id: number;
   owner: number; // player index
@@ -276,7 +277,7 @@ export type ClientMsg =
   | { type: "cancelInvest" } // stop saving for an unfunded project
   | { type: "fieldOrder"; order: FieldOrder } // manual override (debug/UI)
   | { type: "cancelFieldOrder" } // clear the field general's active tactic — units revert to native doctrine
-  | { type: "chooseArmyDoctrine"; id: string; pairedStart?: true; faction?: Faction } // one army ID. The optional roster is for older clients.
+  | { type: "chooseArmyDoctrine"; id: string; pairedStart?: true; engineerPairs?: true; faction?: Faction } // one army ID. The optional roster is for older clients.
   | { type: "decide"; id: number; key: string } // answer a commander's strategic fork
   | { type: "setRally"; x: number; y: number; supply?: boolean } // supply keeps engineers on capture duty
   | { type: "skipToBot" } // stop waiting for a live opponent — start a single-player (bot) match now
