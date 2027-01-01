@@ -10,6 +10,13 @@ import {elevationAt, isPassable} from "../../../shared/terrain";
 import type {BaseState, ClientMsg, Outpost, StateMsg, UnitState} from "../../../shared/types";
 import {flightHeight} from "./weapons";
 
+// The simulation renews this marker every tick while a field tactic is
+// applied. It indicates activity, not the remaining duration of an order.
+export function activeTactic(s:Pick<StateMsg,"tick">,u:UnitState){
+  if(!u.camp||u.hp<=0||!(u.overrideUntil>s.tick))return "";
+  return "Active · "+(u.overrideLabel?.trim()||"Field tactic");
+}
+
 export function retreatLabel(s:Pick<StateMsg,"you"|"tick">,u:UnitState){
   if(u.owner!==s.you||!u.retreating||disabledTicksLeft(u,s.tick))return "";
   return dist(u,hq(s.you))<=6*GRID_SCALE?"Wounded · at HQ":"Wounded · retreating";
@@ -22,7 +29,7 @@ export type Target =
   | {kind:"base"; owner:number; point:Point}
   | {kind:"unit"; id:number; point:Point};
 
-export type FieldAction = Extract<ClientMsg,{type:"front"|"setRally"|"build"|"fireSupport"}>
+export type FieldAction = Extract<ClientMsg,{type:"front"|"setRally"|"build"|"fireSupport"|"cancelFieldOrder"}>
   | {type:"inspect"; id:number|null}
   | {type:"operations"; index:number}
   | {type:"center"; point:Point; lift:number};
@@ -118,9 +125,15 @@ export function fieldOrders(s:StateMsg,t:Target,pinned:number|undefined,raidPend
       if(remaining)status="Disabled "+Math.ceil(remaining/10)+"s · "+status;
       const retreat=retreatLabel(s,u);
       if(retreat)status=retreat+" · "+status;
+      const tactic=activeTactic(s,u);
+      if(tactic)status+=" · "+tactic;
       const selected=pinned===u.id;
       rows.push({label:selected?"Unpin unit":"Inspect unit",icon:"inspect",action:{type:"inspect",id:selected?null:u.id}});
       rally();
+      if(tactic&&u.owner===p)rows.push({
+        label:"Cancel field tactic",icon:"resume",action:{type:"cancelFieldOrder"},
+        hint:"Restore normal behavior for all affected units. Keep the current rally."
+      });
       break;
     }
     case "post": {

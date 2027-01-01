@@ -416,3 +416,57 @@ for(const p of [0,1])test("switching an active flag releases only friendly engin
   assert.deepEqual(other,{...point,until:305});
   assert.equal(g.players[1-p].rally,other);
 });
+
+test("field tactic is a persistent status on spotted units, separate from the disable clock",()=>{
+  const s=fixture(),u={id:20,camp:"recon",unit:"gunner",x:200,y:400,hp:12,maxHp:18,owner:1,
+    overrideUntil:s.tick+2,overrideLabel:"Recon · No retreat"};
+  s.units=[u];
+  const t={kind:"unit",point:u,id:u.id};
+  assert.equal(api.activeTactic(s,u),"Active · Recon · No retreat");
+  assert.match(describe(s,t).status,/Active · Recon · No retreat/);
+  assert.ok(!describe(s,t).rows.some(r=>r.action.type==="cancelFieldOrder"));
+  u.owner=s.you;
+  u.disabledUntil=s.tick+150;
+  assert.match(describe(s,t).status,/Disabled 15s.*Active · Recon · No retreat/);
+  assert.ok(describe(s,t).rows.some(r=>r.action.type==="cancelFieldOrder"));
+  s.tick=u.overrideUntil;
+  assert.equal(api.activeTactic(s,u),"");
+  assert.ok(!describe(s,t).rows.some(r=>r.action.type==="cancelFieldOrder"));
+  s.units=[];
+  assert.equal(describe(s,t),null);
+});
+
+test("canceling from a marked unit restores camp behavior and preserves Combat rally in both seats",async()=>{
+  for(const p of [0,1]){
+    const states=[],m=api.session(332752+p,10000,p,false,e=>{if(e.type==="state")states.push(e);});
+    m.add([0,1].map(player=>({player,id:player+1,elapsed:1,payload:JSON.stringify([{type:"chooseArmyDoctrine",id:player?"ember":"ironclad",pairedStart:true}])})));
+    await m.advance(1000,10);
+    m.add([{player:p,id:3,elapsed:1001,payload:JSON.stringify([
+      {type:"setRally",...hq(1-p),supply:true},
+      {type:"fieldOrder",order:{kind:"push",target:"aggressive",durationTicks:0,label:"Attack · No retreat"}}
+    ])}]);
+    await m.advance(2000,10);
+    const flag=structuredClone(states.at(-1).rally);
+    assert.ok(flag.supply);
+    for(let tick=40;tick<=100;tick+=20){
+      await m.advance(tick*100,20);
+      const s=states.at(-1),unit=s.units.find(u=>u.owner===p&&u.camp==="aggressive");
+      assert.equal(api.activeTactic(s,unit),"Active · Attack · No retreat");
+      assert.ok(s.units.filter(u=>u.owner===p&&u.camp!=="aggressive").every(u=>!api.activeTactic(s,u)));
+    }
+    const s=states.at(-1),u=s.units.find(u=>u.owner===p&&u.camp==="aggressive");
+    const t={kind:"unit",point:u,id:u.id};
+    const menu=describe(s,t);
+    const row=menu.rows.find(r=>r.label==="Cancel field tactic");
+    assert.deepEqual(row.action,{type:"cancelFieldOrder"});
+    assert.match(row.hint,/all affected units/);
+    assert.ok(menu.rows.some(r=>r.label==="Cancel rally"));
+    m.add([{player:p,id:4,elapsed:10001,payload:JSON.stringify([row.action])}]);
+    await m.advance(11000,10);
+    const after=states.at(-1);
+    assert.equal(m.room.game.players[p].fieldOrder,null);
+    assert.deepEqual(after.rally,flag);
+    assert.ok(after.units.filter(u=>u.owner===p).every(u=>!api.activeTactic(after,u)));
+    assert.ok(!describe(after,t)?.rows.some(r=>r.action.type==="cancelFieldOrder"));
+  }
+});

@@ -7,7 +7,7 @@ import { drawRadar } from "./radar";
 import { WEAPONS, weaponOf, flightHeight, duration, type WClass, type Weapon } from "./weapons";
 import {setupDraft} from "./staff";
 import {fieldMenu} from "./fieldMenu";
-import {fieldOrders,groundCell,retreatLabel,targetAt} from "./fieldOrders";
+import {activeTactic,fieldOrders,groundCell,retreatLabel,targetAt} from "./fieldOrders";
 import {choosePush,pushIntent,splitHint} from "./noRetreat";
 import "./noRetreat.css";
 import {commandFor,type Point} from "../../../shared/front";
@@ -2624,8 +2624,9 @@ function updateReadout() {
 
   const disabled = disabledTicksLeft(u,s.tick);
   const condition = disabled ? "Disabled · "+Math.ceil(disabled/10)+"s" : retreatLabel(s,u);
+  const tactic = activeTactic(s,u);
   const doctrine = u.camp
-    ? (() => { const overridden = u.overrideUntil > s.tick; return `<span class="uc-doc ${DOCTRINE_CLASS[u.camp]}">${u.camp}</span>` + (overridden ? `<span class="uc-ovr">⚡ ${u.overrideLabel} · ${Math.ceil((u.overrideUntil - s.tick) / 10)}s</span>` : `<span class="sub"> native</span>`); })()
+    ? `<span class="uc-doc ${DOCTRINE_CLASS[u.camp]}">${u.camp}</span>` + (tactic ? "" : `<span class="sub"> native</span>`)
     : `<span class="uc-doc bld">building</span><span class="sub"> stationary</span>`;
 
   const frac = Math.max(0, u.hp / u.maxHp);
@@ -2641,7 +2642,7 @@ function updateReadout() {
     `<div class="uc-hd"><span class="uc-name">${forged?.name ?? st.label}</span><span class="uc-id">#${u.id}</span>` +
     `<span class="uc-badge" style="color:${teamCol};border-color:${teamCol}">${mine ? "YOURS" : "ENEMY"}</span>` +
     `${pinned ? `<span class="uc-pin">📌 pinned</span>` : ""}</div>` +
-    `<div class="uc-doctrine">${condition ? `<span class="uc-ovr">${condition}</span>` : doctrine}</div>` +
+    `<div class="uc-doctrine">${condition ? `<span class="uc-ovr">${condition}</span>` : doctrine}${tactic ? '<span class="uc-ovr uc-tactic"></span>' : ''}</div>` +
     `<div class="uc-hpbar"><div class="uc-hpfill" style="width:${Math.round(frac * 100)}%;background:${hex(hpColor(frac))}"></div><span class="uc-hptxt">${Math.ceil(u.hp)} / ${u.maxHp} HP</span></div>` +
     `<div class="uc-role">${roleName(u.unit)}<span>${chassis}</span></div>` +
     (u.forgeId && FORGE_SPLASH[u.unit] ? `<div class="sub">Ground splash · ${FORGE_SPLASH[u.unit]} cell radius</div>` : "") +
@@ -2657,6 +2658,7 @@ function updateReadout() {
     `<div class="uc-ups"><div class="uc-ups-h">${mine ? "RESEARCH ON THIS UNIT" : "ENEMY · RESEARCH UNKNOWN"}</div>${mine ? upRows : ""}</div>` +
     `<div class="uc-foot">${army ? army.name+" · " : ""}${ground} · ${forged ? "Forged" : "cost "+unitCost(u.unit,armyId)} · @ ${Math.round(u.x)},${Math.round(u.y)}</div>` +
     `</div>`;
+  if(tactic)readoutEl.querySelector(".uc-tactic")!.textContent=tactic;
 }
 
 // ---- the 6 commanders: one cohesive bottom strip. Each shows its accumulated MEMORY above
