@@ -38,6 +38,10 @@ test("operations controls issue real commands and the timeline seeks recorded st
   for(const id of ["title","stage","order-input","endscreen","controls","left","right"])new Element().id=id;
   Object.assign(get("stage"),{clientWidth:750,clientHeight:500});
   const windowMock=new Element();
+  const events={};
+  windowMock.addEventListener=(name,handler)=>events[name]=handler;
+  globalThis.HTMLTextAreaElement=class {};
+  globalThis.HTMLInputElement=class {};
   globalThis.document={getElementById:get,createElement:()=>new Element(),body:new Element(),addEventListener:noop};
   globalThis.window=windowMock;
   try{
@@ -152,7 +156,36 @@ test("operations controls issue real commands and the timeline seeks recorded st
       assert.match(banner.querySelector("b").textContent,/INCOMING/);
       assert.match(banner.querySelector("span").textContent,/Impact in 3.5s/);
       assert.equal(button["data-contacts"],"2");
+      assert.match(banner.querySelector("span").textContent,/0 in zone/,"own HQ and hostile contacts do not count");
+      incoming.units.push({id:33,unit:"tank",owner:you,hp:4,x:260,y:home});
+      const oldCamera={...camera};
+      ctrl.receive(incoming);
+      assert.deepEqual(camera,oldCamera,"no forced camera moves");
+      assert.match(banner.querySelector("span").textContent,/1 in zone/);
+      assert.match(banner["aria-label"],/View.*siege missile.*1 unit/i);
+      assert.equal(get("op-incoming").hidden,false);
+      get("op-incoming").click();
+      assert.equal(get("operations").open,false);
+      assert.equal(get("director").textContent,"Director");
+      const centered={...camera};
+      assert.notDeepEqual(centered,oldCamera);
+      assert.ok(camera.zoom>=.4&&camera.zoom<=1.36);
+      get("home-camera").click();
+      const atHome={...camera};
+      events.keydown({key:"j",target:new HTMLTextAreaElement()});
+      events.keydown({key:"j",ctrlKey:true});
+      assert.deepEqual(camera,atHome,"typing and modifier keys never jump");
+      events.keydown({key:"j",preventDefault:noop});
+      assert.deepEqual(camera,centered);
+      get("home-camera").click();
+      banner.click();
+      assert.deepEqual(camera,centered);
+      assert.equal(get("operations").open,false);
       ctrl.receive({...contact,units:[]});
+      banner.click();
+      assert.equal(get("operations").open,true,"normal dispatch opens the map");
+      assert.equal(get("op-incoming").hidden,true);
+      assert.doesNotMatch(banner["aria-label"],/siege missile/i);
       assert.match(banner.querySelector("b").textContent,/GEN\./);
       assert.equal(get("op-contacts").textContent,"");
       assert.equal(button["data-contacts"],"");
@@ -198,7 +231,7 @@ test("operations controls issue real commands and the timeline seeks recorded st
     assert.equal(shown.at(-1)[0],2,"nearest recorded frame before the highlight lead-in");
     get("exit-reel").click();assert.equal(shown.at(-1)[0],100);
     assert.equal(get("controls").inert,false);
-  }finally{delete globalThis.document;delete globalThis.window;}
+  }finally{delete globalThis.document;delete globalThis.window;delete globalThis.HTMLTextAreaElement;delete globalThis.HTMLInputElement;}
 });
 
 test("strategic artillery and air intercepts have one timed impact, even between snapshots",async()=>{
