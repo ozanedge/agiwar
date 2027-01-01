@@ -1,3 +1,4 @@
+import {attackTraining,orderLabel} from "./attackTraining";
 import { riverFlash, structuralDamage, treadTexture } from "./battle";
 import { loadArt, valley } from "./landscape";
 import { monuments, riverDecks } from "./scenery";
@@ -312,6 +313,7 @@ let engine: Worker;
 function goHome() { writeSave(null); location.replace("/"); }
 const leave = leaveBattle(solo, () => sendCmd({type:"surrender"}), goHome);
 function disconnected(reason:string) {
+  closeTraining();
   if(leave.finished || leave.finish())return;
   menu.close();
   forgeView?.destroy(); forgeView = null;
@@ -365,6 +367,7 @@ function connect() {
     else if (msg.type === "notice") { showNotice(msg.text, msg.level); if(msg.level==="error")ops.notice(msg.text); }
     else if (msg.type === "fieldlog") { addLog(msg.text, msg.tick); }
     else if (msg.type === "gameover") {
+      closeTraining();
       if (solo) writeSave(null);
       if (leave.finish()) return;
       showEndscreen(msg.won, msg.draw, msg.surrendered);
@@ -2701,10 +2704,9 @@ function buildCommanders() {
   const input=document.getElementById("order-input") as HTMLTextAreaElement;
   const sendButton=document.getElementById("order-send") as HTMLButtonElement;
   input.addEventListener("input",()=>{
-    const order=commandFor(input.value);
-    const maneuver="maneuver" in order;
-    sendButton.textContent=maneuver?"Move forces":"Relay order";
-    sendButton.title=maneuver?"Keep current training and budget":"Send this order to the entire staff";
+    const {label,title}=orderLabel(input.value,latestState?.faction??"anthropic");
+    sendButton.textContent=label;
+    sendButton.title=title;
   });
   const relay = () => {
     const text=input.value.trim();
@@ -2756,6 +2758,12 @@ setInterval(() => { if (latestCamps.length) syncCommanders(); }, 250); // live c
 
 // ---- interactive Sankey: Income → Attack/Intel/Defense/Savings → unit outputs ----
 const NS = "http://www.w3.org/2000/svg";
+const closeTraining=attackTraining(document.querySelector<HTMLButtonElement>("#edit-attack")!,()=>{
+  const attack=latestCamps.find(c=>c.id==="aggressive")?.production;
+  if(latestState&&attack&&!awaitingStart&&!leave.finished&&!document.body.classList.contains("in-replay")){
+    return {state:latestState,attack};
+  }
+},sendCmd);
 const sankeyEl = document.getElementById("sankey") as unknown as SVGSVGElement;
 const HEXCSS: Record<DoctrineId, string> = { aggressive: "#ff5d73", recon: "#5ab0ff", defensive: "#2fe0bd", builder: "#ffb547" };
 const S_TOP = 22; // room for the income label + a gap before the bars
